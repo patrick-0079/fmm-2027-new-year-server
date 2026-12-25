@@ -3,6 +3,9 @@ name = "fmm-game"
 version = "2.0.0"
 edition = "2024"
 publish = false
+license-file = "LICENSE"
+description = "Rust and SQLite multiplayer server for FMM New Year"
+repository = "https://github.com/patrick-0079/fmm-2027-new-year-server"
 
 [dependencies]
 anyhow = "1"

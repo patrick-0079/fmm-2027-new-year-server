@@ -1,5 +1,6 @@
-ops/* text eol=lf
+* text=auto eol=lf
+*.json text eol=lf
 *.rs text eol=lf
 *.sql text eol=lf
+ops/* text eol=lf
 Cargo.lock text eol=lf
-catalog.json text eol=lf

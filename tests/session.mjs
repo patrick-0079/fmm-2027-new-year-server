@@ -16,10 +16,10 @@ import { mahjongChecks } from './mahjong.mjs'
 import { doudizhuChecks } from './doudizhu.mjs'
 import { roomInviteChecks } from './room-invites.mjs'
 import { propertyChecks } from './property.mjs'
-import { apiFrame, apiValue, media, seal } from '../../client/src/binary.ts'
-import { driver } from '../../client/tests/driver.mjs'
-import { command, move, crc32 } from '../../client/src/wire.ts'
-import { PictureCache } from '../../client/src/art.ts'
+import { apiFrame, apiValue, media, seal } from './support/binary.mjs'
+import { driver } from './support/driver.mjs'
+import { command, move, crc32 } from './support/wire.mjs'
+import { PictureCache } from './support/art.mjs'
 const bin = resolve(process.argv[2] || 'target/release/fmm-game')
 const temp = mkdtempSync(join(tmpdir(), 'fmm-session-'))
 const listener = createServer().listen(0, '127.0.0.1')
@@ -99,7 +99,10 @@ try {
   await start()
   const probe = await call('/api/login', { method: 'HEAD' })
   assert.equal(probe.status, 204)
-  assert.equal(probe.headers.get('x-fmm-protocol'), 'fmm-v5')
+  const protocol = (await import('../protocol/version.json', { with: { type: 'json' } })).default
+  assert.equal(probe.headers.get('x-fmm-protocol'), protocol.protocol)
+  assert.match(probe.headers.get('x-fmm-server-version'), /^\d+\.\d+\.\d+/)
+  assert.equal(probe.headers.get('x-fmm-catalog'), protocol.catalogSha256)
   assert.equal(await probe.text(), '')
   add('test_extra', '阿星')
   assert.throws(() => add('test_extra', '重名'))

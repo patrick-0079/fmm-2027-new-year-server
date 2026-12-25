@@ -9,7 +9,7 @@ import { resolve, join } from 'node:path'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { randomBytes } from 'node:crypto'
-import { driver } from '../../client/tests/driver.mjs'
+import { driver } from './support/driver.mjs'
 const bin = resolve(process.argv[2] || 'target/release/fmm-game')
 const temp = mkdtempSync(join(tmpdir(), 'fmm-session-'))
 const listener = createServer().listen(0, '127.0.0.1')

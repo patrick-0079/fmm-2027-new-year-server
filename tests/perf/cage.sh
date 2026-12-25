@@ -8,7 +8,7 @@ umask 077
 cd /tmp
 export LD_LIBRARY_PATH=/qa
 export PATH=/qa:$PATH
-test "$2" = winter-live || [[ "$2" =~ ^base-[a-z0-9-]+$ ]]
+[[ "$2" =~ ^base-[a-z0-9-]+$ ]]
 cp "/qa/$2" ./game
 chmod 700 ./game
 export FMM_KEY=/shared/local-key.pem FMM_CERT=/shared/local.pem NODE_EXTRA_CA_CERTS=/shared/local.pem
@@ -51,20 +51,14 @@ for i in {1..50}; do test -p /shared/order && break; sleep 0.1; done
 test -p /shared/order
 tar xf /qa/modules.tar
 tar xf "/qa/$3.tar"
-if [[ "$2" = winter-live ]]; then
-  tar xf /qa/winter-wire.tar
-  export FMM_REFERENCE_BUILD=1
-fi
 {
   echo 'Isolated Linux driver on loopback'
   /qa/node -v
   sha256sum ./game "/qa/$3.tar"
-  if [[ "$2" = winter-live ]]; then sha256sum /qa/winter-wire.tar; fi
   cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpuset.cpus.effective
   date -u
 } > /measure/conditions.txt
 export FMM_SAMPLES=/measure FMM_WARMUP="$6" FMM_TEST_CAGE=1
-cd server
 /qa/node tests/arcade-load.mjs /tmp/game "$4" "$5" > /measure/runs.jsonl
 echo done > /shared/order
 echo ok > /measure/done

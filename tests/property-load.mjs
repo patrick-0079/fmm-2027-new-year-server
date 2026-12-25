@@ -1,5 +1,5 @@
 // Offline-only load generator. Run in an isolated Linux network namespace
-// with a fresh localhost test certificate. See doc/multiplayer/小游戏联机与压测.md.
+// with a fresh localhost test certificate. See docs/performance.md.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
-import { driver } from '../../client/tests/driver.mjs'
+import { driver } from './support/driver.mjs'
 import { watchProcess } from './resources.mjs'
 
 const bin = resolve(process.argv[2] || 'target/release/fmm-game')

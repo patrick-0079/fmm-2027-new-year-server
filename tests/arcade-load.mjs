@@ -1,5 +1,5 @@
 // Offline-only load generator. Run in an isolated Linux network namespace
-// with a fresh localhost test certificate. See doc/multiplayer/小游戏联机与压测.md.
+// with a fresh localhost test certificate. See docs/performance.md.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -9,8 +9,8 @@ import { resolve, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
 import { split, reference, startCage } from './perf/cage.mjs'
-import { driver } from '../../client/tests/driver.mjs'
-import { snowInput } from '../../client/src/wire.ts'
+import { driver } from './support/driver.mjs'
+import { snowInput } from './support/wire.mjs'
 import { loginWave } from './perf/login-wave.mjs'
 import { Bursts } from './perf/bursts.mjs'
 import { Ledger } from './perf/order.mjs'

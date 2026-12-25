@@ -16,6 +16,20 @@ use std::{f64::consts::PI, io::Cursor};
 pub const MAX_INPUT: usize = 24 * 1024;
 pub const PROTOCOL: &str = "fmm-v5";
 
+pub fn catalog_digest() -> &'static str {
+    use sha2::{Digest, Sha256};
+    static DIGEST: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "{:x}",
+            Sha256::digest(include_bytes!("../protocol/catalog.json"))
+        )
+    });
+    DIGEST.as_str()
+}
+
+#[cfg(test)]
+mod contract;
+
 pub(crate) fn seal(mut data: Vec<u8>) -> Bytes {
     data.extend_from_slice(&crc32fast::hash(&data).to_le_bytes());
     data.into()

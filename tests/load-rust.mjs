@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
-import { driver } from '../../client/tests/driver.mjs'
+import { driver } from './support/driver.mjs'
 import { watchProcess } from './resources.mjs'
 
 const count = Number(process.argv[3] || 50),

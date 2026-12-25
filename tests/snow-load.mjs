@@ -8,8 +8,8 @@ import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as wait } from 'node:timers/promises'
-import { driver } from '../../client/tests/driver.mjs'
-import { snowInput } from '../../client/src/wire.ts'
+import { driver } from './support/driver.mjs'
+import { snowInput } from './support/wire.mjs'
 import { watchProcess } from './resources.mjs'
 const bin = resolve(process.argv[2] || 'target/release/fmm-game')
 const seconds = Number(process.argv[3] || 20)

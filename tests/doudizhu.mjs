@@ -1,7 +1,7 @@
 // Runs only in session.mjs's isolated instance with authenticated test accounts.
 import assert from 'node:assert/strict'
 import { setTimeout as pause } from 'node:timers/promises'
-import { identify, beats } from '../../client/src/doudizhu/rules.ts'
+import { identify, beats } from './support/doudizhu/rules.mjs'
 
 const send = (c, op, fields = {}) => c.send({ type: 'doudizhu', cmd: { op, ...fields } })
 const ready = (c, yes = true) => send(c, 'ready', { key: c.t.key, epoch: c.t.epoch, yes })

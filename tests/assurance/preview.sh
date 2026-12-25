@@ -2,6 +2,8 @@
 # Disposable local instance for restart-browser.mjs. The selected binary is
 # mounted read-only. The test cannot open a user-provided database.
 set -euo pipefail
+test -e /run/.containerenv
+test -n "$FMM_PASS_A" && test -n "$FMM_PASS_B"
 umask 077
 cd /tmp
 test ! -e /tmp/visual
@@ -16,7 +18,7 @@ printf '%s\n' "$FMM_PASS_A" | ./fmm account add visual_a 雪团 --password-stdin
 printf '%s\n' "$FMM_PASS_B" | ./fmm account add visual_b 梨花 --password-stdin >/dev/null
 unset FMM_PASS_A FMM_PASS_B
 mkfifo /tmp/rehearsal
-/qa/node /qa/local-visual-proxy.cjs &
+/qa/node /qa/preview.cjs &
 ./fmm serve &
 pid=$!
 while IFS= read -r action < /tmp/rehearsal;do

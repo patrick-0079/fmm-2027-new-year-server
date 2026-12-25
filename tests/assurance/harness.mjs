@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
-import { driver } from '../../../client/tests/driver.mjs'
+import { driver } from '../support/driver.mjs'
 
 export { assert, sleep }
 export function elapsed(t) {

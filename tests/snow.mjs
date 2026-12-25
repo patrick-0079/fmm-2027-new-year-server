@@ -1,7 +1,7 @@
 // Runs against a private loopback room with freshly created test accounts.
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
-import { snowInput } from '../../client/src/wire.ts'
+import { snowInput } from './support/wire.mjs'
 
 const order = (c, op, body = {}) => c.send({ type: 'snow', cmd: { op, ...body } })
 const pose = (x) => ({ x, y: 0, z: 10, yaw: 0, grounded: true, crouching: false })

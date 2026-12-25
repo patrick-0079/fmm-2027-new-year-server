@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
-import { driver } from '../../client/tests/driver.mjs'
+import { driver } from './support/driver.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'fmm-local-rollback-'))
 const binary = resolve(process.argv[2] ?? 'target/release/fmm-game')

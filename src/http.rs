@@ -320,13 +320,18 @@ async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
     response
 }
 // The browser may check availability without starting a challenge or querying
-// the account cache. No body, player count, session or server details.
+// the account cache. Only public build and compatibility metadata is exposed.
 async fn probe() -> impl IntoResponse {
     (
         StatusCode::NO_CONTENT,
         [
             ("x-fmm-protocol", PROTOCOL),
-            ("access-control-expose-headers", "X-FMM-Protocol"),
+            ("x-fmm-server-version", env!("CARGO_PKG_VERSION")),
+            ("x-fmm-catalog", crate::wire::catalog_digest()),
+            (
+                "access-control-expose-headers",
+                "X-FMM-Protocol, X-FMM-Server-Version, X-FMM-Catalog",
+            ),
         ],
     )
 }

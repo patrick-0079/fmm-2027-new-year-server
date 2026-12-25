@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { randomBytes, createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 const [runner, out, suite, bin, seconds, scenes, warm] = process.argv.slice(2)
-assert(/^[a-z0-9-]+$/.test(suite) && /^(base-[a-z0-9-]+|winter-live)$/.test(bin))
+assert(/^[a-z0-9-]+$/.test(suite) && /^base-[a-z0-9-]+$/.test(bin))
 assert(/^[a-z0-9,-]+$/.test(scenes) && /^\d+$/.test(seconds) && /^\d+$/.test(warm))
 const id = 'fmm-local-' + randomBytes(8).toString('hex')
 const inputs = resolve(runner),

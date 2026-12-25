@@ -45,8 +45,10 @@ struct Layout {
     // Ordered red/blue pairs mirrored across the centre of the rink.
     spawns: [[f64; 2]; 10],
 }
-static RINK: LazyLock<Rink> =
-    LazyLock::new(|| serde_json::from_str(include_str!("rink.json")).expect("rink geometry"));
+static RINK: LazyLock<Rink> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../protocol/fixtures/snow/rink.json"))
+        .expect("rink geometry")
+});
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

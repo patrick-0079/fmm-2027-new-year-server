@@ -25,8 +25,10 @@ fn new() -> Hand {
 
 #[test]
 fn same_fixtures_as_browser_cover_all_patterns() {
-    let fixtures: Vec<(String, Option<String>)> =
-        serde_json::from_str(include_str!("fixtures.json")).unwrap();
+    let fixtures: Vec<(String, Option<String>)> = serde_json::from_str(include_str!(
+        "../../../protocol/fixtures/doudizhu/rules.json"
+    ))
+    .unwrap();
     for (s, expected) in fixtures {
         let ids = cards(&s);
         let actual = identify(&ids);

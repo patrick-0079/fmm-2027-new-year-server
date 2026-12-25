@@ -757,3 +757,22 @@ fn round_lines_separate_cooldown_blocks_and_damage() {
     assert_eq!(g.rounds_log[1]["reason"], "score");
     assert_eq!(g.lines()[0][2], serde_json::json!([1, 0, 3, 2, 1]));
 }
+
+#[test]
+fn shared_input_fixture_matches_the_arena() {
+    let frames: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../../protocol/fixtures/snow/frames.json"
+    ))
+    .unwrap();
+    let input = frames.iter().find(|a| a["kind"] == "snowInput").unwrap();
+    let s = input["hex"].as_str().unwrap();
+    let raw: Vec<u8> = (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect();
+    let (key, cmd) = Input::parse(crate::wire::payload(&raw).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::json!([key, cmd.seq, cmd.flags, cmd.yaw, cmd.pitch]),
+        input["value"]
+    );
+}

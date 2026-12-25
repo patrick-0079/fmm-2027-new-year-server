@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { parentPort, Worker } from 'node:worker_threads'
 import { readdirSync } from 'node:fs'
-import { driver } from '../../../client/tests/driver.mjs'
+import { driver } from '../support/driver.mjs'
 
 if (parentPort) {
   assert.deepEqual(readdirSync('/sys/class/net'), ['lo'])

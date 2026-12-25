@@ -51,7 +51,7 @@ pub struct Catalog {
 
 pub static GAME: LazyLock<Catalog> = LazyLock::new(|| {
     let catalog: Catalog =
-        serde_json::from_str(include_str!("../catalog.json")).expect("game catalog");
+        serde_json::from_str(include_str!("../protocol/catalog.json")).expect("game catalog");
     assert_eq!(catalog.badge_count, BADGES);
     assert!(catalog.supplies.len() <= 255);
     assert_eq!(

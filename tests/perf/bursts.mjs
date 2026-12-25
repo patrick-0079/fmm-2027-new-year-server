@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
-import { PictureCache } from '../../../client/src/art.ts'
+import { PictureCache } from '../support/art.mjs'
 import { dist } from './samples.mjs'
 
 const catalogue = JSON.parse(readFileSync(new URL('../../catalog.json', import.meta.url)))
