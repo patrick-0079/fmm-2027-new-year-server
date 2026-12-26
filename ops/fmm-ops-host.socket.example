@@ -1,0 +1,12 @@
+# Optional host management. The companion unit must be installed as fmm-ops-host@.service.
+[Unit]
+Description=FMM host operations authorization
+[Socket]
+ListenStream=/run/fmm-ops-host.sock
+SocketMode=0600
+SocketUser=fmm-game
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

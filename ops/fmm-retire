@@ -9,7 +9,7 @@ grep -Fxq 'FMM_DB=/var/lib/fmm/game-v4.sqlite' /etc/fmm/game.env
 /usr/local/sbin/fmm-backup
 install -m 0600 /dev/null /etc/fmm/operator-stop
 systemctl disable --now fmm-game.service
-for service in fmm-watch.service fmm-notify.service; do
+for service in fmm-watch.service fmm-ops.service; do
   if systemctl is-active --quiet "$service"; then systemctl stop "$service"; fi
 done
 /usr/local/sbin/fmm-backup

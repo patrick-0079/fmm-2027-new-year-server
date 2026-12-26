@@ -205,6 +205,7 @@ impl Database {
         account: &str,
         nick: Option<&str>,
         record: Option<&str>,
+        expected_revision: Option<i64>,
     ) -> Result<()> {
         ensure!(
             valid_account(account) && account == account.to_ascii_lowercase(),
@@ -213,6 +214,16 @@ impl Database {
         let tx = self
             .sql
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(expected) = expected_revision {
+            ensure!(
+                matches!(action, "enable" | "disable")
+                    && expected > 0
+                    && tx
+                        .prepare("SELECT 1 FROM accounts WHERE account=? AND revision=?")?
+                        .exists(params![account, expected])?,
+                "账号权限已变化"
+            );
+        }
         let affected = match action {
             "grant" | "revoke" => {
                 let perk = nick

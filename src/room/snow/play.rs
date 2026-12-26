@@ -505,6 +505,8 @@ pub struct Outcome {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Match {
     #[serde(skip)]
+    pub(in crate::room) local: crate::room::local::Runtime,
+    #[serde(skip)]
     pub stream: wire::History,
     #[serde(skip)]
     spectators: wire::History,
@@ -521,7 +523,7 @@ pub struct Match {
     pub key: u32,
     pub code: u32,
     pub rules: Rules,
-    round: u16,
+    pub(super) round: u16,
     next_round: Option<i64>,
     played: i64,
     pub mode: Mode,
@@ -571,6 +573,7 @@ impl Match {
             })
             .collect();
         let mut game = Self {
+            local: Default::default(),
             stream: wire::History::default(),
             recovering: false,
             frozen_at: None,
@@ -713,6 +716,7 @@ impl Match {
     }
     pub fn open(&self, mode: Mode, at: i64) -> bool {
         !self.recovering
+            && self.local.pause.is_none()
             && self.mode == mode
             && self.result.is_none()
             && self.paused.is_none()
@@ -779,6 +783,12 @@ impl Match {
             .map(|p| p.id)
             .collect()
     }
+    pub fn wins_for(&self, id: u16) -> Option<u16> {
+        self.players
+            .iter()
+            .find(|p| p.id == id && !p.gone && !p.robot)
+            .map(|p| p.wins)
+    }
     pub fn playing(&self, id: u16) -> bool {
         self.players
             .iter()
@@ -808,7 +818,7 @@ impl Match {
         (u64::from(self.round) << 32) | u64::from(self.shot)
     }
     pub fn update_input(&mut self, id: u16, input: Input, at: i64) {
-        if self.recovering {
+        if self.recovering || self.local.pause.is_some() {
             return;
         }
         if self.result.is_some() || self.paused.is_some() || self.next_round.is_some() {
@@ -828,6 +838,7 @@ impl Match {
         {
             return;
         }
+        self.local.last_action = at;
         a.last_input = at;
         // A later movement sample in the same tick can change the running
         // direction, but never the aim from the moment the player clicked.

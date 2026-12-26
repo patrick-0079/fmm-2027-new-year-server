@@ -88,6 +88,32 @@ pub(super) struct Arena {
     cooldown: BTreeMap<(u16, u16), i64>,
 }
 impl Arena {
+    pub(super) fn wins_for(&self, key: u32, id: u16) -> Option<u16> {
+        self.games.get(&key)?.wins_for(id)
+    }
+    pub(super) fn detail(&self, key: u32, at: i64) -> Option<super::local::Detail<'_>> {
+        let g = self.games.get(&key)?;
+        let phase = if g.recovering {
+            "等待重连"
+        } else if g.local.pause.is_some() {
+            "暂停中"
+        } else {
+            g.location(at).1
+        };
+        Some(super::local::Detail {
+            game: Club::Snow,
+            runtime: &g.local,
+            phase,
+            round: g.round.into(),
+            step: 0,
+            away: g
+                .players
+                .iter()
+                .filter(|p| p.offline && !p.robot && !p.gone)
+                .count(),
+            recovering: g.recovering,
+        })
+    }
     pub(super) fn discard(&mut self, key: u32) {
         self.returns.retain(|_, v| v.0 != key);
         self.games.remove(&key);
@@ -176,6 +202,15 @@ fn bot_name(i: usize, id: u16) -> String {
     }
 }
 impl Hub {
+    pub(super) fn hold_rink(&mut self, key: u32, at: i64, pause: bool) {
+        let Some(g) = self.snow.games.get_mut(&key) else {
+            return;
+        };
+        if let Some(delta) = g.local.hold(at, pause) {
+            g.shift(delta, at);
+        }
+        self.snow_start(key, Some(0))
+    }
     pub(super) fn snow_directory(&mut self, at: i64) -> Bytes {
         if !self.snow.enabled {
             return crate::wire::listing(Club::Snow, &[]);
@@ -212,6 +247,10 @@ impl Hub {
             return;
         };
         let k = g.key;
+        if g.local.pause.is_some() {
+            self.arcade_note(id, "本局已暂停");
+            return;
+        }
         if watch {
             if !g.listed() {
                 self.arcade_note(id, "仅大厅公开房间允许观战");
@@ -274,6 +313,7 @@ impl Hub {
     pub(super) fn drop_snow(&mut self, id: u16, key: u32, at: i64, force: bool) {
         let time = self.arcade.clock(at);
         if let Some(g) = self.snow.games.get_mut(&key) {
+            let time = g.local.clock(time);
             if force || g.rules.fill {
                 g.substitute(id, time)
             } else {
@@ -306,7 +346,8 @@ impl Hub {
                     g.substitute(id, at - delta);
                     self.snow.returns.remove(&id);
                 }
-                g.shift(delta, at);
+                g.local.shift(delta);
+                g.shift(delta, g.local.clock(at));
             }
             self.snow_start(k, Some(0));
         }
@@ -328,10 +369,10 @@ impl Hub {
             .games
             .values()
             .filter(|g| g.result.is_none() && !g.recovering)
-            .flat_map(|g| &g.players)
-            .filter(|p| {
+            .flat_map(|g| g.players.iter().map(move |p| (p, g.local.clock(at))))
+            .filter(|(p, clock)| {
                 p.offline
-                    && p.deadline > at
+                    && p.deadline > *clock
                     && !p.gone
                     && p.id != id
                     && !self.members.contains_key(&p.id)
@@ -340,6 +381,7 @@ impl Hub {
     }
     pub(super) fn resume_snow(&mut self, id: u16, at: i64) -> Option<u32> {
         let g = self.snow.games.values_mut().find(|g| g.playing(id))?;
+        let at = g.local.clock(at);
         if g.recovering {
             return Some(g.key);
         }
@@ -357,6 +399,7 @@ impl Hub {
         if let Some(k) = key {
             let at = self.arcade.clock(crate::now());
             if let Some(game) = self.snow.games.get_mut(&k) {
+                let at = game.local.clock(at);
                 if code == REVOKED || code == INVALID {
                     if game.rules.fill {
                         game.substitute(id, at)
@@ -481,6 +524,7 @@ impl Hub {
                 "pvp.enter",
                 json!({"room":key,"player":id,"conn":m.generation}),
             );
+            m.room_traffic = Some(self.snow.games[&key].local.traffic.clone());
             m.snow.key = Some(key);
             m.near.clear();
             m.pictures.clear();
@@ -501,7 +545,7 @@ impl Hub {
         if let Some(game) = self.snow.games.get_mut(&key) {
             game.reset_streams();
             if game
-                .checkpoint(self.arcade.clock(crate::now()), true)
+                .checkpoint(game.local.clock(self.arcade.clock(crate::now())), true)
                 .is_err()
             {
                 self.abort_room(Club::Snow, key, crate::now(), "checkpoint");
@@ -560,6 +604,7 @@ impl Hub {
             return;
         }
         self.snow.returns.remove(&id);
+        m.room_traffic = None;
         m.snow.key = None;
         m.pictures.clear();
         m.avatar.sent = None;
@@ -583,7 +628,7 @@ impl Hub {
         let mut effects = Effects::default();
         let mut invalid = vec![];
         for game in self.snow.games.values_mut() {
-            if game.recovering {
+            if game.recovering || game.local.pause.is_some() {
                 continue;
             }
             let watching = self.hall.audience(Club::Snow, game.key).next().is_some();
@@ -642,7 +687,7 @@ struct Frame {
 }
 impl Frame {
     fn advance(g: &mut Match, at: i64, watching: bool) -> Self {
-        let _meter = Club::Snow.calc();
+        let _meter = Club::Snow.calc().room(&g.local.traffic);
         let _time = crate::metrics::Time::SnowRoom.span();
         let before = g.online();
         g.tick(at);
@@ -712,7 +757,7 @@ impl Effects {
         members: &BTreeMap<u16, Member>,
         hall: &super::cache::Hall,
     ) {
-        let _meter = Club::Snow.send_time();
+        let _meter = Club::Snow.send_time().room(&game.local.traffic);
         let key = game.key;
         self.at = frame.at;
         let mut vacant = true;
@@ -767,7 +812,9 @@ pub(super) fn execute(
         hub.actor_valid(actor)?;
         hub.snow.games.remove(&key).ok_or(REVOKED)
     })?;
-    let frame = if let Some((id, Motion(motion))) = input {
+    let frame = if game.local.pause.is_some() {
+        None
+    } else if let Some((id, Motion(motion))) = input {
         if let Some(data) = motion {
             game.update_input(id, data, at)
         }
@@ -800,6 +847,7 @@ impl Match {
         if !crate::archive::enabled() || !force && at - self.last_checkpoint < 5000 {
             return Ok(());
         }
+        let at = self.local.clock(at);
         self.last_checkpoint = at;
         let image = super::recovery::Image {
             key: self.key,

@@ -191,6 +191,7 @@ impl Hub {
         };
         self.hall.leave(game, key, id);
         m.watch = None;
+        m.room_traffic = None;
         m.table.key = None;
         m.table.pieces = false;
         m.snow.key = None;
@@ -204,9 +205,13 @@ impl Hub {
         }
     }
     pub(super) fn begin_watch(&mut self, id: u16, game: Game, key: u32, code: u32) {
+        let traffic = self
+            .detail(game, key, crate::now())
+            .map(|d| d.runtime.traffic.clone());
         let Some(m) = self.members.get_mut(&id) else {
             return;
         };
+        m.room_traffic = traffic;
         self.hall.watch(game, key, id);
         m.watch = Some(game);
         if game == Game::Snow {

@@ -245,6 +245,7 @@ impl Hub {
                 }
             }
         }
+        m.incoming(data.len());
         self.actors
             .enqueue(room, action, at, app, actor, Arc::new(permit))
             .map(Some)

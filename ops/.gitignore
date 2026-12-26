@@ -1,0 +1,22 @@
+# Local data and private configurations
+ops.json
+ops-host.json
+jobs.json
+open*.html*
+monitor.sqlite*
+*.part
+*.pub
+*.ppk
+*.jsonl
+authorized_keys*
+*.sshconfig
+known_hosts*
+id_ed25519*
+id_rsa*
+.ssh/
+*.local
+downloads/
+console/release/
+console/coverage/
+console/playwright-report/
+console/test-results/

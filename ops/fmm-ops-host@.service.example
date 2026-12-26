@@ -1,0 +1,19 @@
+[Unit]
+Description=FMM host operation
+ConditionPathExists=/etc/fmm/ops-host.json
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/fmm-ops --host-action
+StandardInput=socket
+StandardOutput=null
+UMask=0077
+RuntimeMaxSec=80s
+MemoryMax=64M
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/fmm
+InaccessiblePaths=-/etc/fmm/private -/etc/fmm/tls -/var/lib/fmm -/var/backups/fmm
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=

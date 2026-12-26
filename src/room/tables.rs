@@ -340,6 +340,8 @@ impl Participant {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Table {
+    #[serde(skip)]
+    local: super::local::Runtime,
     // All recipients of a public transition get this same serial. A choice
     // token may legally span multiple transitions (e.g. simultaneous wishes).
     broadcast: u64,
@@ -375,6 +377,7 @@ struct Table {
 impl Table {
     fn new(key: u32, code: u32, kind: Kind) -> Self {
         Self {
+            local: Default::default(),
             broadcast: 0,
             streams: Vec::new(),
             recovering: false,
@@ -422,7 +425,10 @@ impl Table {
         p.away = true;
     }
     fn open(&self) -> bool {
-        !self.recovering && self.hand.is_none() && self.seats.iter().any(Option::is_none)
+        !self.recovering
+            && self.local.pause.is_none()
+            && self.hand.is_none()
+            && self.seats.iter().any(Option::is_none)
     }
     fn reset_ready(&mut self) {
         self.confirm_at = None;
@@ -605,10 +611,12 @@ impl Table {
         self.reset_ready()
     }
     fn tick(&mut self, at: i64) -> bool {
-        if self.recovering {
+        if self.recovering || self.local.pause.is_some() {
             return false;
         }
-        let _meter = Club::for_table(self.bank.kind()).calc();
+        let _meter = Club::for_table(self.bank.kind())
+            .calc()
+            .room(&self.local.traffic);
         if self.confirm_at.is_some() && crate::reliability::gate() >= 4 {
             self.reset_ready();
             return true;
@@ -637,6 +645,9 @@ impl Table {
             );
         }
         let notice = |message: &str| json!({"type":kind.tag(),"op":"notice","message":message});
+        if self.local.pause.is_some() {
+            return Some(notice("本局已暂停"));
+        }
         let Some((_, _, step)) = cmd
             .turn()
             .filter(|(k, h, _)| self.key == *k && self.number == *h)
@@ -653,6 +664,7 @@ impl Table {
         {
             return Some(notice("操作无效或已过期，请重新选择"));
         }
+        self.local.last_action = at;
         self.settle();
         if kind != Property && self.hand.as_ref().is_some_and(|h| h.step() == step) {
             let mut ack = self.view(i, at);
@@ -664,6 +676,14 @@ impl Table {
     fn view(&self, i: usize, at: i64) -> Value {
         self.frame(i, at, false)
     }
+    fn public_points(&self, b: &Bank, j: usize, id: u16) -> i32 {
+        let newcomer = self.hand.is_none() && self.lineup.get(j) != Some(&id);
+        match b {
+            Bank::Tiles(m) if newcomer => mahjong::Bank::starting_points(m.hanchan),
+            Bank::Cards(_) if newcomer => 0,
+            _ => b.points()[j],
+        }
+    }
     fn frame(&self, i: usize, at: i64, watching: bool) -> Value {
         let b = self.hand.as_ref().map_or(self.bank, Hand::balance);
         let seats: Vec<_> = self
@@ -672,12 +692,7 @@ impl Table {
             .enumerate()
             .map(|(j, s)| {
                 s.as_ref().map(|p| {
-                    let newcomer = self.hand.is_none() && self.lineup.get(j) != Some(&p.id);
-                    let points = match b {
-                        Bank::Tiles(m) if newcomer => mahjong::Bank::starting_points(m.hanchan),
-                        Bank::Cards(_) if newcomer => 0,
-                        _ => b.points()[j],
-                    };
+                    let points = self.public_points(&b,j,p.id);
                     json!({"name":p.name,"points":points,"ready":p.ready,"away":p.away,"bot":p.id==0 || (p.away && (!self.recovering || p.quit)),"control":p.control(self.recovering)})
                 })
             })
@@ -726,6 +741,43 @@ pub(super) struct Tables {
     serial: u32,
 }
 impl Tables {
+    // Share the public seat balance, never serialize a hand or a room invitation code.
+    pub(super) fn points_for(&self, key: u32, id: u16) -> Option<i32> {
+        let table = self.games.get(&key)?;
+        let i = table.index(id)?;
+        let b = table.hand.as_ref().map_or(table.bank, Hand::balance);
+        Some(table.public_points(&b, i, id))
+    }
+    pub(super) fn detail(&self, key: u32) -> Option<super::local::Detail<'_>> {
+        let t = self.games.get(&key)?;
+        let phase = if t.recovering {
+            "等待重连"
+        } else if t.local.pause.is_some() {
+            "暂停中"
+        } else if t.hand.is_some() {
+            "对局中"
+        } else if t.confirm_at.is_some() {
+            "等待发牌"
+        } else if t.report.is_some() {
+            "结算中"
+        } else {
+            "等待开局"
+        };
+        Some(super::local::Detail {
+            game: Club::for_table(t.bank.kind()),
+            runtime: &t.local,
+            phase,
+            round: t.number,
+            step: t.hand.as_ref().map_or(0, Hand::step),
+            away: t
+                .seats
+                .iter()
+                .flatten()
+                .filter(|p| p.id != 0 && p.away)
+                .count(),
+            recovering: t.recovering,
+        })
+    }
     pub(super) fn discard(&mut self, key: u32) {
         self.games.remove(&key);
     }
@@ -841,6 +893,37 @@ impl Tables {
 }
 
 impl Hub {
+    pub(super) fn cancel_pending_starts(&mut self, at: i64) {
+        let mut dirty = vec![];
+        for t in self.tables.games.values_mut() {
+            if t.confirm_at.is_some()
+                && !self
+                    .switches
+                    .allows(Club::for_table(t.bank.kind()), Admission::Again(0))
+            {
+                t.reset_ready();
+                dirty.push(t.key)
+            }
+        }
+        for key in dirty {
+            self.table_sync(key, at)
+        }
+    }
+    pub(super) fn hold_table(&mut self, key: u32, at: i64, pause: bool) {
+        let Some(t) = self.tables.games.get_mut(&key) else {
+            return;
+        };
+        if let Some(delta) = t.local.hold(at, pause) {
+            if let Some(confirm) = &mut t.confirm_at {
+                *confirm = confirm.saturating_add(delta);
+            }
+            if let Some(h) = &mut t.hand {
+                h.shift(delta)
+            }
+        }
+        t.layout_dirty = true;
+        self.table_sync(key, at);
+    }
     pub(super) fn table_directory(&mut self, kind: Kind) -> super::Bytes {
         let game = Club::for_table(kind);
         if !self.tables.enabled(kind) {
@@ -877,6 +960,10 @@ impl Hub {
             return;
         };
         let key = t.key;
+        if t.local.pause.is_some() {
+            self.arcade_note(id, "本局已暂停");
+            return;
+        }
         if watch {
             if !t.listed() {
                 self.arcade_note(id, "仅大厅公开房间允许观战");
@@ -949,6 +1036,7 @@ impl Hub {
             return;
         };
         if t.bank.kind() != kind
+            || t.local.pause.is_some()
             || t.recovering
             || t.hand.is_some()
             || t.epoch != epoch
@@ -976,6 +1064,7 @@ impl Hub {
         };
         let kind = t.bank.kind();
         let Some(i) = t.index(id) else { return };
+        m.room_traffic = None;
         m.table.key = None;
         m.table.pieces = false;
         m.pictures.clear();
@@ -997,6 +1086,7 @@ impl Hub {
                 if t.recovering {
                     continue;
                 }
+                t.local.shift(delta);
                 if let Some(confirm) = &mut t.confirm_at {
                     *confirm = confirm.saturating_add(delta);
                 }
@@ -1049,7 +1139,8 @@ impl Hub {
             return;
         }
         let watching = self.hall.audience(game, key).next().is_some();
-        let _meter = game.send_time();
+        let _meter = game.send_time().room(&t.local.traffic);
+        let at = t.local.clock(at);
         let Ok(update) =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.prepare(at, watching)))
         else {
@@ -1146,6 +1237,7 @@ impl Hub {
             return;
         }
         let m = self.members.get_mut(&id).unwrap();
+        m.room_traffic = Some(t.local.traffic.clone());
         m.table.key = Some(key);
         m.table.pieces = kind == Property;
         kind.event(
@@ -1212,12 +1304,17 @@ impl Hub {
             let Some(i) = t.index(id) else {
                 return Err(REVOKED);
             };
+            if t.local.pause.is_some() && !matches!(cmd, Order::Leave { .. }) {
+                self.table_notice(id, kind, "本局已暂停");
+                return Ok(());
+            }
             if t.recovering && !matches!(cmd, Order::Leave { .. }) {
                 self.table_notice(id, kind, "等待同桌玩家重新连接");
                 return Ok(());
             }
             match cmd {
                 Order::Leave { key } if k == key => {
+                    m.room_traffic = None;
                     m.table.key = None;
                     m.table.pieces = false;
                     m.pictures.clear();
@@ -1541,7 +1638,7 @@ impl Table {
             key: self.key,
             code: self.code,
             kind: game,
-            clock: self.frozen_at.unwrap_or(at),
+            clock: self.frozen_at.unwrap_or(self.local.clock(at)),
             serial: self.broadcast,
             seats: self.seat_keys(),
             data: self,
@@ -1565,7 +1662,7 @@ impl Tables {
                     t.key,
                     t.code,
                     t.broadcast,
-                    t.frozen_at.unwrap_or(now),
+                    t.frozen_at.unwrap_or(t.local.clock(now)),
                 )
             })
             .collect()
@@ -1587,7 +1684,10 @@ impl Tables {
         Ok(())
     }
     pub(super) fn play_at(&self, key: u32, at: i64) -> i64 {
-        self.games.get(&key).and_then(|t| t.frozen_at).unwrap_or(at)
+        self.games
+            .get(&key)
+            .and_then(|t| t.frozen_at.or(t.local.pause))
+            .unwrap_or(at)
     }
     pub(super) fn park(
         &mut self,

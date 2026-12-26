@@ -35,6 +35,7 @@ curl -fsSI -H 'Origin: http://127.0.0.1:4390' http://127.0.0.1:15790/api/login
 | 了解小游戏或跨年行为 | [玩法](docs/minigames.md) |
 | 接入客户端、检查兼容性 | [协议](docs/protocol.md) · [固定样本](protocol/) |
 | 监控、保护与故障处理 | [监控](docs/monitoring.md) · [容量测试](docs/performance.md) |
+| 使用本机 SSH 运维面板 | [本机 Web 控制台](ops/console/README.md) · [独立运维服务](ops/operations.md) · [本机接口](ops/console-api.md) |
 | 升级或回退 | [迁移手册](docs/upgrading.md) |
 
 ## 验证

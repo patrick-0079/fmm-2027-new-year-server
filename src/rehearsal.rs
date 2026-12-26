@@ -25,10 +25,10 @@ fn midnight_pair() -> Result<()> {
                 &auth::identifier(name),
                 &env::var("FMM_REHEARSAL_PASSWORD")?,
             )?;
-            db.admin("add", name, Some(nick), Some(&record))?;
+            db.admin("add", name, Some(nick), Some(&record), None)?;
         }
         for perk in ["cow", "starlight"] {
-            db.admin("grant", "rehearsal_a", Some(perk), None)?;
+            db.admin("grant", "rehearsal_a", Some(perk), None, None)?;
         }
     }
     let _instance = admin::exclusive(&path)?.context("rehearsal already running")?;

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-notifier = Path(__file__).resolve().parents[2] / "ops/fmm-notify"
+notifier = Path(__file__).resolve().parents[2] / "ops/fmm-ops"
 module = runpy.run_path(str(notifier))
 read = module["load_private"]
 allow = module["credential_mount"]
@@ -34,7 +34,7 @@ with TemporaryDirectory() as d:
     else:
         raise AssertionError("symlink accepted")
 
-root = Path("/run/credentials/fmm-notify.service")
+root = Path("/run/credentials/fmm-ops.service")
 f = root / "notifications.json"
 cred = SimpleNamespace(st_uid=0, st_gid=0, st_mode=0o100440)
 parent = SimpleNamespace(st_uid=0, st_gid=0, st_mode=0o40550)

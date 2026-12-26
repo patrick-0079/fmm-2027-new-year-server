@@ -95,6 +95,8 @@ pub struct Operation {
     account: String,
     nickname: Option<String>,
     record: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_revision: Option<i64>,
 }
 impl Operation {
     pub fn target(&self, db: &Database) -> Result<Option<u16>> {
@@ -114,6 +116,7 @@ impl Operation {
             &self.account,
             self.nickname.as_deref(),
             self.record.as_deref(),
+            self.expected_revision,
         );
         let operation = match self.action.as_str() {
             known @ ("reset" | "clear-progress" | "add" | "grant" | "revoke" | "enable"
@@ -138,7 +141,9 @@ impl Operation {
 }
 
 pub fn listen(path: &Path) -> Result<UnixListener> {
-    let file = socket(path);
+    bind_private(socket(path))
+}
+pub(crate) fn bind_private(file: PathBuf) -> Result<UnixListener> {
     if let Ok(info) = fs::symlink_metadata(&file) {
         ensure!(info.file_type().is_socket(), "本地管理套接字路径已占用");
         fs::remove_file(&file)?;
@@ -331,7 +336,13 @@ pub fn cli(args: &[String], path: &Path) -> Result<()> {
             *password = auth::new_password();
         }
     }
-    let lock = exclusive(path)?;
+    // In online-only mode the caller may never fall back to opening a
+    // database, even if the service exits between validation and sending.
+    let lock = if env::var("FMM_ONLINE_ONLY").as_deref() == Ok("1") {
+        None
+    } else {
+        exclusive(path)?
+    };
     let mut db = if lock.is_some() {
         Some(open_db(path)?)
     } else {
@@ -361,6 +372,14 @@ pub fn cli(args: &[String], path: &Path) -> Result<()> {
         account: account.clone(),
         nickname: words.get(2).cloned(),
         record,
+        expected_revision: env::var_os("FMM_EXPECT_REVISION")
+            .map(|v| {
+                v.to_str()
+                    .context("无效权限版本")?
+                    .parse::<i64>()
+                    .context("无效权限版本")
+            })
+            .transpose()?,
     };
     if let Some(local) = &mut db {
         let _log = crate::diagnostics::start(path)?;

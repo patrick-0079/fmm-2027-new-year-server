@@ -13,7 +13,7 @@
 
 这套脚本用于独占安装目录的 Linux 主机，采用 systemd、GNU 工具、Python 3、OpenSSL、curl、runuser 和 Certbot。预设证书谱系名为 `fmm-game`，要求证书包含自有公网 IPv4 的 IP SAN。使用域名证书或其他目录布局时请按上一节自主管理。先审阅 [安装脚本](../ops/install.sh)、[服务单元](../ops/fmm-game.service) 和 [证书钩子](../ops/deploy-cert)。不要直接在已有的不同布局上运行脚本。
 
-按 [AGENTS](../AGENTS.md) 核对稳定提交和干净工作树后，在可信的 Linux 构建机执行 `bash tools/verify-release.sh --build`。该工具仅构建并输出 SHA-256，在构建前后核对分支、远端提交和未提交内容，不执行上传或部署。将 `target/release/fmm-game` 与 `ops/` 放入独立、无符号链接的发布目录，校验传输前后的 SHA-256。仅管理员拥有并可写该目录和全部内容。保留第三方许可。不要上传源码树、数据库或本机配置。
+按 [AGENTS](../AGENTS.md) 核对稳定提交和干净工作树后，在可信的 Linux 构建机执行 `bash tools/verify-release.sh --build`。该工具仅构建并输出 SHA-256，在构建前后核对分支、远端提交和未提交内容，不执行上传或部署。将 `target/release/fmm-game` 放入独立、无符号链接的发布目录并命名为 `fmm-game`，再按[服务端文件清单](../ops/server-files.txt)保留相对路径复制 Linux 辅助程序。可在核验后的仓库根目录使用 `tar -cf - -T ops/server-files.txt | tar -xf - -C "$STAGING"`，先确认 `STAGING` 指向专用发布目录，启用 `set -o pipefail` 并检查返回值。勿复制本机 Web 控制台、依赖目录、测试或运行数据。校验传输前后的 SHA-256。仅管理员拥有并可写该目录和全部内容。保留第三方许可。不要上传源码树、数据库或本机配置。
 
 在目标机发布目录中，管理员依次完成以下操作。先在隔离主机验证全部步骤。
 

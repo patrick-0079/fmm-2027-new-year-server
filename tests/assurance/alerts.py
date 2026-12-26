@@ -12,7 +12,7 @@ import time
 import tempfile
 from threading import Thread, Event
 
-NOTIFY = Path(__file__).resolve().parents[2] / 'ops/fmm-notify'
+NOTIFY = Path(__file__).resolve().parents[2] / 'ops/fmm-ops'
 results = []
 heads = []
 mode = 'healthy'

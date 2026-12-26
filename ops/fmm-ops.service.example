@@ -1,0 +1,37 @@
+# Private local management service. Not activated by install.sh.
+[Unit]
+Description=FMM private game operations and optional alert delivery
+After=network-online.target fmm-watch.service
+ConditionPathExists=/etc/fmm/ops.json
+ConditionPathExists=!/etc/fmm/operator-stop
+
+[Service]
+Type=simple
+User=fmm-game
+Group=fmm-game
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/fmm-ops --manage /etc/fmm/ops.json
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=135s
+MemoryMax=100M
+TasksMax=24
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/fmm/game-v4.sqlite.notices
+StateDirectory=fmm-ops
+StateDirectoryMode=0700
+RuntimeDirectory=fmm-ops
+RuntimeDirectoryMode=0711
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/etc/fmm/private -/etc/fmm/tls -/var/backups/fmm
+CapabilityBoundingSet=
+LockPersonality=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -13,7 +13,7 @@ fn setup(path: &Path) -> Result<(Database, Stamp)> {
     let mut db = Database::open(path)?;
     let name = "local_fixture";
     let record = auth::register(&db.setup, &auth::identifier(name), &auth::new_password())?;
-    db.admin("add", name, Some("星辰"), Some(&record))?;
+    db.admin("add", name, Some("星辰"), Some(&record), None)?;
     let identity = db.accounts()?.by_id[&1].id;
     let ch = db.enter(1)?;
     Ok((
@@ -27,6 +27,18 @@ fn setup(path: &Path) -> Result<(Database, Stamp)> {
             seq: 1,
         },
     ))
+}
+#[test]
+fn stale_account_change_rejected_inside_transaction() -> Result<()> {
+    let (mut db, _) = setup(Path::new(":memory:"))?;
+    let user = "local_fixture";
+    db.admin("disable", user, None, None, Some(1))?;
+    db.admin("disable", user, None, None, None)?;
+    assert!(db.admin("enable", user, None, None, Some(2)).is_err());
+    assert!(!db.accounts()?.by_id[&1].enabled);
+    db.admin("enable", user, None, None, Some(3))?;
+    assert!(db.accounts()?.by_id[&1].enabled);
+    Ok(())
 }
 fn keys(s: Stamp) -> Vec<Discovery> {
     ["fox", "bell", "apple"]

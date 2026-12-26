@@ -140,6 +140,8 @@ async fn serve(path: &Path) -> Result<()> {
     journal.finish_restore().await?;
     let app = http::App::new(hub, &clients)?;
     let events = admin::listen(path)?;
+    let local = admin::bind_private(path.with_added_extension("ops.sock"))?;
+    tokio::spawn(room::local::receive(local, app.clone()));
     let writer = app.room().await.store.clone();
     let mut monitor = reliability::Guard::start(path, boot, writer)?;
     reliability::publish(app.room().await.gauges());

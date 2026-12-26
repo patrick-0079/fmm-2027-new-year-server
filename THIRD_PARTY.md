@@ -2,6 +2,10 @@
 
 本项目自有代码采用 [MITNC-1.0](LICENSE)。第三方组件保留各自的许可和声明。下面按锁文件列出组件，含平台相关和开发用的传递依赖。双许可中的选择以对应版本随附的许可原文为准。
 
+## 独立运维控制台
+
+本机 Web 控制台使用独立的 [npm 锁文件](ops/console/package-lock.json)。浏览器资源包含 React、React DOM、Scheduler、Lucide React、Apache ECharts、ZRender 和 tslib。分发时保留各自的许可及声明。[打包工具](ops/console/tools/package.mjs)会收录依赖随附的许可、NOTICE 和第三方声明。本机服务使用 Node.js 标准库及内置 SQLite，SSH 客户端由操作系统提供。服务器上的独立运维服务仅需 Python 标准库和主机已有的管理工具。
+
 ## Rust
 
 清单取自 Cargo.lock 对应版本的 Cargo.toml，按包校验和核对。分发二进制时一并保留所用组件的版权和许可原文，包括 libsqlite3-sys 内嵌的 SQLite、ring 与 aws-lc-sys 的第三方声明。可使用 cargo vendor --locked 把对应版本的源包和许可文件导出到本机核查。

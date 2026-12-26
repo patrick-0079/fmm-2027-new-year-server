@@ -1,0 +1,11 @@
+# Optional drop-in for fmm-ops.service.d. The emergency directory is owned by fmm-watch.
+[Unit]
+ConditionPathExists=/etc/fmm/private/notifications.json
+[Service]
+NotifyAccess=main
+WatchdogSec=90s
+LoadCredential=notifications.json:/etc/fmm/private/notifications.json
+ExecStart=
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/fmm-ops --manage /etc/fmm/ops.json --config %d/notifications.json --directory /var/lib/fmm/game-v4.sqlite.notices --runtime /run/fmm-alerts --watch --send
+ReadWritePaths=/run/fmm-alerts
+RestrictAddressFamilies=AF_INET AF_INET6

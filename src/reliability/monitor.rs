@@ -211,6 +211,99 @@ fn ws(gauges: &Value, sample: &Value) -> Value {
  "roundTripUs":rtt,"unexpected":c["UnexpectedClose"],"resume":c["WsResume"],"fullBases":c["PackedAnchors"],
  "explicitReset":c["WsRebaseline"],"dropped":c["SendOverflow"]})
 }
+// Monotonic counters let a local reader skip samples without losing bursts.
+// Only the guard view receives these counters. Nothing extra is logged or
+// appended to incident snapshots, and no reader drains another one's sample.
+#[derive(Default)]
+struct Totals {
+    ms: u64,
+    ws: [u64; 5],
+    net: [u64; 4],
+    discarded: u64,
+    compression: [u64; 2],
+    bins: std::collections::BTreeMap<u64, u64>,
+    recent: VecDeque<[u64; 3]>,
+    gaps: u64,
+    start_net: [u64; 4],
+    start_drops: u64,
+    start_gaps: u64,
+    peaks: [u64; 2],
+}
+impl Totals {
+    fn minute_network(&mut self) -> Value {
+        let result = if self.gaps == self.start_gaps {
+            json!({"rxNetwork":self.net[0]-self.start_net[0],"txNetwork":self.net[1]-self.start_net[1],
+                "retrans":self.net[2]-self.start_net[2],"outSegments":self.net[3]-self.start_net[3],
+                "nicDrops":self.discarded-self.start_drops,"rxPeak":self.peaks[0],"txPeak":self.peaks[1]})
+        } else {
+            Value::Null
+        };
+        self.start_net = self.net;
+        self.start_gaps = self.gaps;
+        self.start_drops = self.discarded;
+        self.peaks = [0; 2];
+        result
+    }
+    fn add(&mut self, sample: &Value, network: &Value) -> Value {
+        let elapsed = sample["ms"].as_u64().unwrap_or_default();
+        self.ms += elapsed;
+        for (v, k) in self.ws.iter_mut().zip([
+            "Inbound",
+            "Outbound",
+            "UnexpectedClose",
+            "WsResume",
+            "SendOverflow",
+        ]) {
+            *v += sample["count"][k].as_u64().unwrap_or_default();
+        }
+        let device = &network[if network["localOnly"] == true {
+            "loopback"
+        } else {
+            "external"
+        }];
+        for k in ["rxDrops", "txDrops"] {
+            self.discarded += device[k].as_u64().unwrap_or_default();
+        }
+        for (sum, k) in self
+            .compression
+            .iter_mut()
+            .zip(["PackedOutput", "PackedInput"])
+        {
+            *sum += sample["count"][k].as_u64().unwrap_or_default();
+        }
+        if let (Some(rx), Some(tx)) = (device["rxBytes"].as_u64(), device["txBytes"].as_u64()) {
+            self.net[0] += rx;
+            self.net[1] += tx;
+            for (peak, bytes) in self.peaks.iter_mut().zip([rx, tx]) {
+                *peak = (*peak).max(bytes.saturating_mul(1000) / elapsed.max(1));
+            }
+            if self.recent.len() >= 10 {
+                self.recent.pop_front();
+            }
+            self.recent.push_back([elapsed, rx, tx]);
+        } else {
+            self.gaps += 1;
+            self.recent.clear();
+        }
+        for (v, k) in self.net[2..].iter_mut().zip(["retrans", "outSegments"]) {
+            *v += network[k].as_u64().unwrap_or_default();
+        }
+        if let Some(bins) = sample["us"]["RoundTrip"]["bins"].as_array() {
+            for b in bins {
+                if let (Some(upper), Some(count)) = (b[0].as_u64(), b[1].as_u64()) {
+                    *self.bins.entry(upper).or_default() += count;
+                }
+            }
+        }
+        json!({"ms":self.ms,"rxBytes":self.ws[0],"txBytes":self.ws[1],
+          "unexpected":self.ws[2],"resume":self.ws[3],"dropped":self.ws[4],
+          "rxNetwork":self.net[0],"txNetwork":self.net[1],
+          "nicDrops":self.discarded,"packedOut":self.compression[0],"packedIn":self.compression[1],
+          "retrans":self.net[2],"outSegments":self.net[3],
+          "networkGaps":self.gaps,"networkPeaks":self.recent,
+          "roundTripBins":self.bins.iter().collect::<Vec<_>>()})
+    }
+}
 pub fn start(s: Arc<Runtime>, writer: Writer) -> Result<thread::JoinHandle<()>> {
     Ok(thread::Builder::new().name("fmm-guard".into()).spawn(move||{
     let _exit=TaskGuard(&s,"monitor");
@@ -220,6 +313,7 @@ pub fn start(s: Arc<Runtime>, writer: Writer) -> Result<thread::JoinHandle<()>> 
     if cfg.mode!=Mode::Off{let _=host.sample(1);}
     let mut ring=Ring::default();let mut control=Controller::default();
     let mut roll=metrics::Window::default();
+    let mut totals=Totals::default();
     let mut previous=Value::Null;
     let mut mark=Instant::now();let mut minute=mark;
     let mut last_status=Value::Null;
@@ -287,12 +381,15 @@ pub fn start(s: Arc<Runtime>, writer: Writer) -> Result<thread::JoinHandle<()>> 
         bounded(&s.timeline,300,json!({"ts":status["ts"],"cpu":sys["cpu"]["processPct"],"rss":sys["memory"]["rssKiB"],"level":level,
           "lagUs":[sample["us"]["WorldLate"]["p99"],sample["us"]["SnowLate"]["p99"],sample["us"]["ArtLate"]["p99"]],
           "online":gauges["online"],"db":db["queued"],"tx":sample["count"]["Outbound"],"rx":sample["count"]["Inbound"],"missing":missing}));
-        *s.snapshot.lock().unwrap_or_else(|e|e.into_inner())=status.clone();
-        last_status=status;
+        last_status=status.clone();
+        let mut current=status;
+        current["totals"]=totals.add(&sample,&sys["network"]);
+        *s.snapshot.lock().unwrap_or_else(|e|e.into_inner())=current;
       }
       if minute.elapsed()>=Duration::from_secs(60){
         if !full{
           let mut summary=roll.summary(&gauges);summary["status"]=last_status.clone();
+          summary["network"]=totals.minute_network();
           event("info","service.metrics",summary);
         }
         roll=metrics::Window::default();minute=Instant::now();
@@ -303,6 +400,33 @@ pub fn start(s: Arc<Runtime>, writer: Writer) -> Result<thread::JoinHandle<()>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cumulative_reads_preserve_missed_samples_and_histogram_weights() {
+        let mut t = Totals::default();
+        let mut out = Value::Null;
+        for i in 1..=12 {
+            out = t.add(
+                &json!({"ms":998,"count":{"Inbound":i,"UnexpectedClose":1},
+              "us":{"RoundTrip":{"bins":[[4,2],[10,i]]}}}),
+                &json!({"external":{"rxBytes":i,"txBytes":2},"retrans":i}),
+            );
+        }
+        assert_eq!(out["ms"], 11976);
+        assert_eq!(out["rxBytes"], 78);
+        assert_eq!(out["txNetwork"], 24);
+        assert_eq!(out["unexpected"], 12);
+        assert_eq!(out["retrans"], 78);
+        assert_eq!(out["roundTripBins"], json!([[4, 24], [10, 78]]));
+        assert_eq!(out["networkPeaks"][0], json!([998, 3, 2]));
+        let minute = t.minute_network();
+        assert_eq!(minute["rxNetwork"], 78);
+        assert_eq!(minute["rxPeak"], 12);
+        assert_eq!(t.minute_network()["rxNetwork"], 0);
+        let out = t.add(&json!({"ms":1000}), &Value::Null);
+        assert!(t.minute_network().is_null());
+        assert_eq!(out["networkGaps"], 1);
+        assert_eq!(out["networkPeaks"], json!([]));
+    }
     #[test]
     fn bounded_samples_never_retain_more_than_five_minutes() {
         let mut ring = Ring::default();

@@ -128,7 +128,7 @@ def run(root):
     runtime = root / "emergency"
     hold = root / "hold"
     monitor = PY + [OPS / "fmm-watch", "--db", db, "--runtime", runtime, "--hold", hold]
-    mailer = PY + [OPS / "fmm-notify", "--config", config, "--local-test"]
+    mailer = PY + [OPS / "fmm-ops", "--config", config, "--local-test"]
     spool = ["--directory", stored, "--runtime", runtime]
     notify = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     notify.bind(str(root / "notify.sock"))

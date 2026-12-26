@@ -70,12 +70,26 @@ static WORK: [Meter; 4] = [const {
         advance: AtomicU64::new(0),
     }
 }; 4];
-pub(super) struct Timer(Game, u8, Instant);
+pub(super) struct Timer(Game, u8, Instant, Option<Arc<local::Traffic>>);
+impl Timer {
+    pub fn room(mut self, traffic: &Arc<local::Traffic>) -> Self {
+        self.3 = Some(traffic.clone());
+        self
+    }
+}
 impl Drop for Timer {
     fn drop(&mut self) {
         let meter = &WORK[self.0 as usize];
         let elapsed = self.2.elapsed();
         let time = elapsed.as_nanos().div_ceil(1000) as u64;
+        if let Some(t) = &self.3 {
+            let counter = if self.1 == 1 {
+                &t.broadcast_us
+            } else {
+                &t.compute_us
+            };
+            counter.fetch_add(time, Relaxed);
+        }
         if self.1 == 2 {
             match self.0 {
                 Game::Mahjong => Time::MahjongOrder,
@@ -96,13 +110,13 @@ impl Drop for Timer {
 }
 impl Game {
     pub(super) fn calc(self) -> Timer {
-        Timer(self, 0, Instant::now())
+        Timer(self, 0, Instant::now(), None)
     }
     pub(super) fn send_time(self) -> Timer {
-        Timer(self, 1, Instant::now())
+        Timer(self, 1, Instant::now(), None)
     }
     pub(super) fn action(self) -> Timer {
-        Timer(self, 2, Instant::now())
+        Timer(self, 2, Instant::now(), None)
     }
     pub(super) fn settled(self) {
         WORK[self as usize].settled.fetch_add(1, Relaxed);
@@ -155,6 +169,9 @@ impl Hub {
         self.tables.costs().chain(self.snow.costs())
     }
     pub(super) fn accepts(&self, g: Game, task: Admission) -> bool {
+        if !self.switches.allows(g, task) {
+            return false;
+        }
         let gate = guard::gate();
         if gate == 0 {
             return true;
@@ -217,6 +234,7 @@ impl Hub {
     }
     pub fn login_allowed(&mut self, at: i64) -> bool {
         if self.stopping
+            || !self.switches.login
             || self.store.uncertain()
             || self.store.pressure() >= 4
             || guard::disk() >= 5
@@ -313,11 +331,12 @@ impl Hub {
         }
         self.dismiss_viewers(game, key, at);
         let msg = control(
-            &json!({"type":"service","invalid":true,"message":"为保护游戏数据，本局已中止，不计胜负。"}),
+            &json!({"type":"service","invalid":true,"message":if cause=="operator"{"管理员已关闭房间，本局不计胜负。"}else{"为保护游戏数据，本局已中止，不计胜负。"}}),
         );
         for id in ids {
             self.cancel_room_invites(id);
             if let Some(m) = self.members.get_mut(&id) {
+                m.room_traffic = None;
                 m.table.key = None;
                 m.table.pieces = false;
                 m.snow.key = None;

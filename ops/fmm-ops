@@ -1,9 +1,57 @@
 #!/usr/bin/python3 -I
-"""Optional one-shot notifier / off-host check. No endpoint is built in.
+"""FMM operations, alert delivery and off-host checks. No public management endpoint.
 
-Intended to run as an unprivileged operator. Never forwards raw diagnostics,
-caller-provided text, game/API credentials or machine identifiers.
+The SSH relay talks only to the local service. Mail never includes raw diagnostics,
+player text, game credentials or machine identifiers.
 """
+import os
+import socket
+import sys
+
+
+def relay():
+    # Stay small: the SSH-facing process never loads game, account or SMTP settings.
+    import select
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+        channel.connect("/run/fmm-ops/console.sock")
+        incoming = [0, channel]
+        while True:
+            for source in select.select(incoming, [], [])[0]:
+                if source == 0:
+                    data = os.read(0, 8192)
+                    if data:
+                        channel.sendall(data)
+                    else:
+                        incoming.remove(0)
+                        channel.shutdown(socket.SHUT_WR)
+                else:
+                    data = channel.recv(65536)
+                    if not data:
+                        return
+                    sys.stdout.buffer.write(data)
+                    sys.stdout.buffer.flush()
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--console"]:
+    try:
+        relay()
+    except OSError:
+        sys.exit("operations service unavailable")
+    sys.exit(0)
+
+# A management-only installation needs neither SMTP, TLS nor the mail parser.
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--manage":
+    from pathlib import Path
+    os.umask(0o077)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from fmm_ops.common import Denied
+    from fmm_ops.service import Server
+    try:
+        Server(Path(sys.argv[2])).run()
+    except (Denied, OSError, ValueError, TypeError):
+        sys.exit("operations service unavailable: check configuration and local permissions")
+    sys.exit(0)
+
 import argparse
 from collections import OrderedDict
 from contextlib import closing
@@ -16,13 +64,10 @@ import re
 import smtplib
 import ipaddress
 import json
-import os
 from pathlib import Path
 import secrets
-import socket
 import ssl
 import stat
-import sys
 from threading import Thread
 import time
 from urllib.parse import urlsplit
@@ -425,17 +470,49 @@ def regular_lane(args):
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manage", type=Path, help="enable local operations with a server-side role map")
+    parser.add_argument("--console", action="store_true", help="relay SSH stdio to the local operations service")
+    parser.add_argument("--host-action", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--test-mail", action="store_true", help="send one explicitly labelled test email")
     parser.add_argument("--directory", type=Path, help="private spool or probe state directory")
     parser.add_argument("--runtime", type=Path, help="independent sentry emergency spool")
-    parser.add_argument("--config", required=True, type=Path, help="private 0600 JSON configuration")
+    parser.add_argument("--config", type=Path, help="private 0600 mail or probe configuration")
     parser.add_argument("--probe", action="store_true", help="remote TLS and protocol probe instead of delivery")
     parser.add_argument("--watch", action="store_true", help="repeat delivery every 3 s, off-host checks every 15 s")
     parser.add_argument("--send", action="store_true", help="allow requests only if also enabled in config")
     parser.add_argument("--local-test", action="store_true", help="numeric loopback only, allow local HTTP")
     try:
         options = parser.parse_args()
+        require(not options.console)
+        manager = None
+        if options.manage or options.host_action:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from fmm_ops.common import Denied
+            if options.host_action:
+                require(sys.argv[1:] == ["--host-action"])
+                from fmm_ops.host import run_host
+                run_host()
+                sys.exit(0)
+            from fmm_ops.service import Server
+            require(not options.test_mail and not options.probe)
+            try:
+                service = Server(options.manage)
+            except Denied:
+                sys.exit("operations service refused unsafe settings")
+            if not options.config:
+                require(not options.watch and not options.send)
+                service.run()
+                sys.exit(0)
+            require(options.watch and options.send)
+            # SIGTERM is delivered to the mail supervisor. Drain in-flight operations
+            # on the management thread before systemd tears down the private socket.
+            import signal
+            signal.signal(signal.SIGTERM, service.stop)
+            manager = Thread(target=service.run, daemon=True, name="fmm-operations")
+            manager.start()
+        require(options.config is not None)
         require(not options.watch or options.send)
         worker = None
         if options.watch and options.runtime:
@@ -445,6 +522,11 @@ if __name__ == "__main__":
             worker = Thread(target=regular_lane, args=(options,), daemon=True, name="fmm-ordinary")
             worker.start()
         while True:
+            if manager is not None and service.stop_requested:
+                manager.join()
+                sys.exit(0)
+            if manager is not None and not manager.is_alive():
+                sys.exit("operations service worker failed")
             if worker is not None and not worker.is_alive():
                 sys.exit("notification worker failed")
             rc = run(options, "emergency" if worker else "both")

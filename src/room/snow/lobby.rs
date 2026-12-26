@@ -158,6 +158,13 @@ impl Hub {
             let Some(game) = self.snow.games.get_mut(&k) else {
                 return Ok(());
             };
+            if game.local.pause.is_some()
+                && !matches!(cmd, Order::Ready { .. } | Order::Quit { .. })
+            {
+                self.notice(id, "本局已暂停");
+                return Ok(());
+            }
+            let at = game.local.clock(at);
             if game.recovering && !matches!(cmd, Order::Ready { .. } | Order::Quit { .. }) {
                 self.notice(id, "等待对手重新连接");
                 return Ok(());

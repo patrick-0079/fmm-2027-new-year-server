@@ -24,6 +24,7 @@ struct Session {
     id: Identity,
     until: i64,
     priority_until: i64,
+    attachments: u32,
     valid: Arc<AtomicBool>,
 }
 impl Drop for Session {
@@ -187,6 +188,7 @@ impl Access {
                 id,
                 until,
                 priority_until: 0,
+                attachments: u32::from(recovered),
                 valid: Arc::new(AtomicBool::new(true)),
             },
         );
@@ -203,6 +205,14 @@ impl Access {
             reply["resume"] = json!(secret)
         }
         Ok(Step::Ready(reply, barrier))
+    }
+    pub fn attached(&mut self, token: &str) -> u32 {
+        let Some(s) = self.sessions.get_mut(token) else {
+            return 0;
+        };
+        let prior = s.attachments;
+        s.attachments = s.attachments.saturating_add(1);
+        prior
     }
     pub fn disconnected(&mut self, token: &str, at: i64) {
         if let Some(s) = self.sessions.get_mut(token) {

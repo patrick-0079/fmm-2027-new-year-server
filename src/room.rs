@@ -15,6 +15,7 @@ pub enum Difficulty {
 }
 mod actors;
 mod cache;
+pub(crate) mod local;
 mod meadow;
 mod pictures;
 mod progress;
@@ -65,6 +66,10 @@ pub struct Connection {
     pub end: oneshot::Receiver<u16>,
 }
 struct Member {
+    joined_at: i64,
+    resumes: u32,
+    traffic: local::Traffic,
+    room_traffic: Option<Arc<local::Traffic>>,
     watch: Option<invites::Game>,
     arcade: Budget,
     browse: Budget,
@@ -97,6 +102,13 @@ impl Member {
     fn in_world(&self) -> bool {
         self.table.key.is_none() && self.snow.key.is_none()
     }
+    fn incoming(&self, bytes: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.traffic.rx.fetch_add(bytes as u64, Relaxed);
+        if let Some(t) = &self.room_traffic {
+            t.rx.fetch_add(bytes as u64, Relaxed);
+        }
+    }
     fn send(&self, data: &Bytes) -> bool {
         let Ok(bytes) = self
             .outbound
@@ -123,6 +135,11 @@ impl Member {
             })
             .is_ok();
         if ok {
+            use std::sync::atomic::Ordering::Relaxed;
+            self.traffic.tx.fetch_add(data.len() as u64, Relaxed);
+            if let Some(t) = &self.room_traffic {
+                t.tx.fetch_add(data.len() as u64, Relaxed);
+            }
             Count::Frames.hit()
         } else {
             Count::SendOverflow.hit()
@@ -149,6 +166,7 @@ struct Joining {
     overlay: Vec<Discovery>,
 }
 pub struct Hub {
+    switches: local::Switches,
     arcade: arcade::Arcade,
     protection: protection::Status,
     recovery: recovery::Book,
@@ -191,7 +209,10 @@ impl Hub {
         let setup = db.setup.clone();
         let (store, users, fence) = Writer::start(db)?;
         let auth = Access::new(users, fence);
+        let snow = snow::Arena::new();
+        let tables = tables::Tables::new();
         Ok(Self {
+            switches: local::Switches::new(&tables, &snow),
             setup,
             store,
             stopping: false,
@@ -204,9 +225,9 @@ impl Hub {
             protection: Default::default(),
             recovery: Default::default(),
             actors: actors::Registry::new()?,
-            snow: snow::Arena::new(),
+            snow,
             offers: invites::Book::default(),
-            tables: tables::Tables::new(),
+            tables,
             auth,
             capacity,
             members: BTreeMap::new(),
@@ -249,7 +270,8 @@ impl Hub {
                     || m.outbound.available_permits() < 256 * 1024
             })
             .count();
-        json!({"online":self.members.len(),"world":world,"viewers":watchers,"slow":lagging,"rooms":self.room_stats(),"newYearMs":arcade::MIDNIGHT-crate::now(),"arcadePaused":self.arcade.paused(),
+        json!({"startedAt":self.started,"capacity":self.capacity,"switches":self.switches,
+            "online":self.members.len(),"world":world,"viewers":watchers,"slow":lagging,"rooms":self.room_stats(),"newYearMs":arcade::MIDNIGHT-crate::now(),"arcadePaused":self.arcade.paused(),
             "bots":self.snow.robots()+self.tables.robots(),"snow":self.snow.rooms(),
             "mahjong":self.tables.rooms(Mahjong),"doudizhu":self.tables.rooms(Doudizhu),
             "property":self.tables.rooms(Property),"pending":self.store.depth(),"dirty":self.progress.len(),"oldestMs":self.progress.age(crate::now()),"cooldowns":self.cooldowns.len(),
@@ -292,7 +314,7 @@ impl Hub {
         if !self.members.contains_key(&id)
             && !self.recovery.occupies(id, at)
             && !self.auth.returning(token, at)
-            && crate::reliability::login_level() >= 5
+            && (!self.switches.login || crate::reliability::login_level() >= 5)
             && !self.tables.reserved(id)
             && !self.snow.returns.contains_key(&id)
         {
@@ -432,6 +454,12 @@ impl Hub {
         );
         let join = control(&json!({"type":"join","peer":avatar.public(),"at":at}));
         let member = Member {
+            joined_at: at,
+            resumes: self.auth.attached(&token),
+            traffic: Default::default(),
+            room_traffic: key
+                .and_then(|k| self.snow.detail(k, at))
+                .map(|d| d.runtime.traffic.clone()),
             watch: None,
             arcade: Budget::default(),
             browse: Budget::default(),
@@ -687,6 +715,7 @@ impl Hub {
         self.arcade_pulse(at);
         let input = wire::payload(data).ok_or(INVALID)?;
         let m = self.members.get_mut(&id).ok_or(REVOKED)?;
+        m.incoming(data.len());
         if input[0] == 0x71 {
             if !self.arcade.paused() && m.watch.is_none() {
                 self.snow_input(id, input, at)?;
@@ -880,6 +909,11 @@ impl Hub {
         if let Some(Command::Launch { flight }) = &parsed
             && (flight.item != "snowball" || !self.members[&id].avatar.meadow)
         {
+            if flight.item != "snowball" && !self.switches.fireworks {
+                return self
+                    .reply(id, result, Err("已暂停手动燃放烟花"))
+                    .map(|()| Pending::Done);
+            }
             let pending = if flight.item == "snowball" {
                 Pending::TownSnow
             } else {

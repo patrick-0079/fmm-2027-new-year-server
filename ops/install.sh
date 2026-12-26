@@ -11,7 +11,11 @@ src=$(pwd -P)
 }
 bash -n ops/install.sh
 for helper in ops/fmm-account ops/fmm-backup ops/fmm-guard ops/fmm-retire ops/deploy-cert; do sh -n "$helper"; done
-for tool in fmm-logs fmm-recover fmm-notify fmm-watch; do python3 -I "ops/$tool" --help >/dev/null; done
+for tool in fmm-logs fmm-recover fmm-ops fmm-watch; do python3 -I "ops/$tool" --help >/dev/null; done
+modules=(__init__ actions backend common host service storage telemetry)
+for name in "${modules[@]}"; do
+  python3 -I -c 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")' "ops/fmm_ops/$name.py"
+done
 legacy=/var/lib/fmm/game-v3.sqlite
 db=/var/lib/fmm/game-v4.sqlite
 upgrade=0
@@ -71,7 +75,8 @@ previous=$(readlink -f "$current" || true)
 active=0
 if systemctl is-active --quiet "$unit"; then active=1; fi
 safe=$(mktemp -d /var/backups/fmm-release-XXXXXXXX)
-files=("$env" /etc/systemd/system/fmm-game.service /usr/local/sbin/fmm-account /usr/local/sbin/fmm-logs /usr/local/sbin/fmm-backup /usr/local/sbin/fmm-guard /usr/local/sbin/fmm-retire /usr/local/libexec/fmm-notify /usr/local/libexec/fmm-watch /usr/local/sbin/fmm-recover /etc/letsencrypt/renewal-hooks/deploy/fmm-game)
+files=("$env" /etc/systemd/system/fmm-game.service /usr/local/sbin/fmm-account /usr/local/sbin/fmm-logs /usr/local/sbin/fmm-backup /usr/local/sbin/fmm-guard /usr/local/sbin/fmm-retire /usr/local/libexec/fmm-ops /usr/local/libexec/fmm-watch /usr/local/sbin/fmm-recover /etc/letsencrypt/renewal-hooks/deploy/fmm-game)
+for name in "${modules[@]}"; do files+=("/usr/local/libexec/fmm_ops/$name.py"); done
 for f in "${files[@]}"; do if [[ -f "$f" ]]; then cp -a --parents "$f" "$safe"; fi; done
 printf '%s\n' "$previous" > "$safe/previous"
 select_release() {
@@ -118,7 +123,11 @@ mv -f "$env.new" "$env"
 install -D -m 0700 ops/deploy-cert /etc/letsencrypt/renewal-hooks/deploy/fmm-game
 RENEWED_LINEAGE="$cert" /etc/letsencrypt/renewal-hooks/deploy/fmm-game
 install -m 0700 ops/fmm-account ops/fmm-logs ops/fmm-backup ops/fmm-guard ops/fmm-retire /usr/local/sbin/
-install -D -m 0755 ops/fmm-notify /usr/local/libexec/fmm-notify
+install -d -m 0755 /usr/local/libexec/fmm_ops
+for name in "${modules[@]}"; do
+  install -m 0644 "ops/fmm_ops/$name.py" "/usr/local/libexec/fmm_ops/$name.py"
+done
+install -D -m 0755 ops/fmm-ops /usr/local/libexec/fmm-ops
 install -D -m 0755 ops/fmm-watch /usr/local/libexec/fmm-watch
 install -m 0700 ops/fmm-recover /usr/local/sbin/
 install -d -m 0700 -o fmm-game -g fmm-game "$db.notices"

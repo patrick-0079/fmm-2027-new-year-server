@@ -286,7 +286,7 @@ impl Host {
             "current":current,"limit":limit,"usedPct":ratio(current,limit),"oomKilled":delta(t.oom,last.oom)},
           "psi":psi,
           "io":{"readBytes":delta(t.read,last.read),"writtenBytes":delta(t.write,last.write),
-            "hostWaitTicks":delta(t.io_wait,last.io_wait),"free":avail,"dbWal":wal_bytes,"recoveryWal":archive_wal},
+            "hostWaitTicks":delta(t.io_wait,last.io_wait),"free":avail,"dbBytes":fs::metadata(&self.path).ok().map(|m|m.len()),"dbWal":wal_bytes,"recoveryWal":archive_wal},
           "fd":{"used":fd,"limit":fd_limit,"usedPct":ratio(fd,fd_limit)},
           "network":{"localOnly":local_only,"external":nic(t.rx,last.rx),"loopback":nic(t.local,last.local),
             "outSegments":sent,"retrans":retrans,"retransPct":ratio(retrans,sent)}
