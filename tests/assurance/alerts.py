@@ -53,7 +53,7 @@ class Receiver(BaseHTTPRequestHandler):
     def do_HEAD(self):
         heads.append((self.path, self.headers['Origin']))
         self.send_response(204)
-        self.send_header('X-FMM-Protocol', 'fmm-v5' if mode=='healthy' else 'not-the-protocol')
+        self.send_header('X-FMM-Protocol', 'fmm-v6' if mode=='healthy' else 'not-the-protocol')
         self.end_headers()
 
     def do_POST(self):

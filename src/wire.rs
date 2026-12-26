@@ -1,4 +1,4 @@
-//! WSS subprotocol fmm-v5. All application frames end in CRC32/IEEE, LE.
+//! WSS subprotocol fmm-v6. All application frames end in CRC32/IEEE, LE.
 //! Pose samples have their own fixed layout. Controls are bounded MessagePack.
 use crate::{
     art::{Art, Versions},
@@ -14,7 +14,7 @@ use serde_json::Value;
 pub use short::{list_unchanged, pong};
 use std::{f64::consts::PI, io::Cursor};
 pub const MAX_INPUT: usize = 24 * 1024;
-pub const PROTOCOL: &str = "fmm-v5";
+pub const PROTOCOL: &str = "fmm-v6";
 
 pub fn catalog_digest() -> &'static str {
     use sha2::{Digest, Sha256};
@@ -199,12 +199,14 @@ impl Point {
             .hypot(self.y - other.y)
     }
     pub fn valid_in(self, meadow: bool) -> bool {
-        let (mx, mz) = if meadow {
-            (FIELD_LIMIT, FIELD_LIMIT)
-        } else {
-            (100.0, 120.0)
-        };
-        self.x.abs() <= mx && self.z.abs() <= mz && self.y.abs() <= 40.0
+        // Land snapshots store signed centimetres. The farthest book page
+        // is still below the positive i16 limit. Meadow X/Z remain i64.
+        self.y.abs() <= 40.0
+            && if meadow {
+                self.x.abs() <= FIELD_LIMIT && self.z.abs() <= FIELD_LIMIT
+            } else {
+                self.x.abs() <= 140.0 && (-90.0..=325.0).contains(&self.z)
+            }
     }
     pub fn range2(self, other: Self) -> f64 {
         (self.x - other.x).powi(2) + (self.z - other.z).powi(2)
@@ -393,6 +395,60 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn land_pose_accepts_the_summit_book_and_seabed_without_snapshot_wrapping() {
+        fn sample(x: i32, y: i32, z: i32) -> Option<Pose> {
+            let mut data = vec![0x42];
+            for v in [x, z, y, -314159] {
+                data.extend_from_slice(&v.to_le_bytes()[..3]);
+            }
+            Pose::read(&data)
+        }
+        for (x, y, z) in [
+            (-140_000, -40_000, -90_000),
+            (140_000, 40_000, 325_000),
+            (-104_800, 0, 281_000),
+            (118_000, 33_920, 169_000),
+            (-30_000, -12_000, 187_000),
+        ] {
+            let state = sample(x, y, z).unwrap().quantize(27);
+            assert_eq!(
+                state.1,
+                [
+                    i64::from(x / 10),
+                    i64::from(z / 10),
+                    i64::from(y / 10),
+                    -32767
+                ]
+            );
+            let mut full = Snapshot::new(5400, true, 1);
+            full.write(state, None);
+            for (bytes, value) in full.data[11..].chunks_exact(2).zip(state.1) {
+                assert_eq!(
+                    i64::from(i16::from_le_bytes(bytes.try_into().unwrap())),
+                    value
+                );
+            }
+        }
+        for (x, y, z) in [
+            (140_001, 0, 0),
+            (-140_001, 0, 0),
+            (0, 40_001, 0),
+            (0, -40_001, 0),
+            (0, 0, 325_001),
+            (0, 0, -90_001),
+        ] {
+            assert!(sample(x, y, z).is_none());
+        }
+        let field = Point {
+            x: FIELD_LIMIT,
+            y: 0.0,
+            z: -FIELD_LIMIT,
+        };
+        assert!(field.valid_in(true));
+        assert!(!field.valid_in(false));
+    }
+
     #[test]
     fn crc_rejects_every_corrupt_bit() {
         let msg = control(&serde_json::json!({"type":"ping","ts":7}));

@@ -36,7 +36,11 @@ impl Scenes {
             rows: vec![],
             at,
         };
-        let outcome = tx.decide(kind, target);
+        let outcome = if zone == "ridge" {
+            tx.ridge(target)
+        } else {
+            tx.decide(kind, target)
+        };
         json!({"type":kind,"target":target,"zone":zone,"at":at,"outcome":outcome,"changes":tx.rows})
     }
 }
@@ -67,6 +71,36 @@ impl Changes<'_> {
     }
     fn all_lit(&self) -> bool {
         GAME.buds.values().all(|k| self.count(k) != 0)
+    }
+    // The three crystals are quarter-turn dials. Turning a completed dial
+    // away from its star disables the summit replay until it is realigned.
+    fn ridge(&mut self, id: &str) -> &'static str {
+        const PRISMS: [&str; 3] = ["ridgePrism1", "ridgePrism2", "ridgePrism3"];
+        self.tick(id);
+        if id == "ridgeRange" {
+            for b in &GAME.ridge_balloons {
+                self.clear(&b.id);
+            }
+            self.clear("ridgePerfect");
+        } else if GAME.zones["ridge"].impacts.contains(id) {
+            if self.count(id) > 1 {
+                return "repeat";
+            }
+            if GAME.ridge_balloons.iter().any(|b| self.count(&b.id) == 0) {
+                return "hit";
+            }
+            self.tick("ridgePerfect");
+            return "win";
+        } else if (PRISMS.contains(&id) || id == "ridgeSummit")
+            && PRISMS
+                .iter()
+                .enumerate()
+                .all(|(i, key)| self.count(key) % 4 == i as u32 + 1)
+        {
+            self.tick("ridgeIllumination");
+            return "win";
+        }
+        "ok"
     }
     fn decide(&mut self, kind: &str, id: &str) -> &'static str {
         if id == "oven"

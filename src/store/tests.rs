@@ -90,6 +90,39 @@ async fn lost_reply_reconciles_once_and_old_generation_cannot_publish_twice() ->
 }
 
 #[tokio::test]
+async fn journey_is_a_durable_allowlisted_find_private_to_one_profile() -> Result<()> {
+    let (mut db, stamp) = setup(Path::new(":memory:"))?;
+    let name = "other_fixture";
+    let record = auth::register(&db.setup, &auth::identifier(name), &auth::new_password())?;
+    db.admin("add", name, Some("雪花"), Some(&record))?;
+    let other = db.accounts()?.by_id[&2].id;
+    db.enter(other.id)?;
+    let initial = db.enter(stamp.user.id)?;
+    let player = crate::game::Avatar::new(stamp.user.id, initial);
+    let category = "journey";
+    let item = "keepsakeHare3";
+    assert_eq!(player.can_collect(category, item), Ok(true));
+    assert!(player.can_collect(category, "unknown").is_err());
+    assert!(player.can_collect("pieces", item).is_err());
+    assert!(db.find(stamp.user.id, category, "unknown").is_err());
+    let (w, _, _) = Writer::start(db)?;
+    let operation = w.save(stamp, Change::Unlock(category.into(), item.into()))?;
+    assert_eq!(operation.resolve().await.1, Receipt::Committed);
+    let local = w.load(stamp.user)?.await??;
+    let remote = w.load(other)?.await??;
+    assert_eq!(
+        local.profile()["collection"][category],
+        serde_json::json!([item])
+    );
+    assert!(!remote.collected.contains_key(category));
+    let actor = crate::game::Avatar::new(stamp.user.id, local);
+    assert_eq!(actor.can_collect(category, item), Ok(false));
+    assert!(!actor.public().to_string().contains(category));
+    assert!(!actor.public().to_string().contains(item));
+    w.stop().await
+}
+
+#[tokio::test]
 async fn reset_fences_late_batches_and_old_authority() -> Result<()> {
     let (db, s) = setup(Path::new(":memory:"))?;
     let (w, _, fence) = Writer::start(db)?;

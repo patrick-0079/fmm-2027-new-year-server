@@ -203,7 +203,7 @@ try {
   durations.sort((a, b) => a - b)
   console.log(
     JSON.stringify({
-      version: 'fmm-v5',
+      version: 'fmm-v6',
       count,
       inputs,
       elapsed: round(elapsed),

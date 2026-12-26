@@ -332,7 +332,8 @@ try {
   bDress.form.stature = 103
   bDress.look.head = 'cow'
   bDress.look.designs.top = structuredClone(dress.look.designs.top)
-  assert(!(await b.go({ type: 'dress', dress: bDress })).error)
+  const updated = await b.go({ type: 'dress', dress: bDress })
+  assert.ok(!updated.error, updated.error)
   const seat = Object.entries(JSON.parse(readFileSync(new URL('../catalog.json', import.meta.url))).seats)[0]
   const [seatKey, p] = seat
   b.pose({ ...pose, ...p })

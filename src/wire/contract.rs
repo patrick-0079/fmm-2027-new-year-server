@@ -49,6 +49,25 @@ fn read_client_actions_and_reproduce_server_frames() {
                     assert_eq!(seal(raw(data)).as_ref(), frame);
                 }
                 "move" => assert_eq!(&json!(Pose::read(body).unwrap()), data),
+                "journey" => {
+                    let Some(Request::Find { seq, category, id }) = parse(body) else {
+                        panic!("invalid journey fixture")
+                    };
+                    assert_eq!(seq, data["seq"].as_u64().unwrap() as u32);
+                    assert_eq!(category, "journey");
+                    assert_eq!(data["id"], id);
+                }
+                "fable" => {
+                    let Some(Request::Go { seq, command }) = parse(body) else {
+                        panic!("invalid fable fixture")
+                    };
+                    assert_eq!(seq, data["seq"].as_u64().unwrap() as u32);
+                    assert_eq!(command, data["command"]);
+                    assert!(matches!(
+                        serde_json::from_value(command),
+                        Ok(crate::game::Command::Fable { .. })
+                    ));
+                }
                 "pong" => {
                     let ts = u32::try_from(data["ts"].as_u64().unwrap()).unwrap();
                     assert_eq!(pong(ts, data["at"].as_i64().unwrap()).as_ref(), frame);

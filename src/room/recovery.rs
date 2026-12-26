@@ -185,6 +185,7 @@ impl Hub {
         archive::forget((archive::WORLD, id.into()));
         self.last_place.remove(&id);
         self.cooldowns.remove(&id);
+        self.fable_wait.remove(&id);
         if let Some((room, ids)) = self
             .recovery
             .waiting

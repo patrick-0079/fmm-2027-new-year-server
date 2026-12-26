@@ -22,7 +22,7 @@ export FMM_DB="$PWD/data/garden.sqlite"
 curl -fsSI -H 'Origin: http://127.0.0.1:4390' http://127.0.0.1:15790/api/login
 ```
 
-返回 204 与 `X-FMM-Protocol: fmm-v5` 后，在 `multiplayer-web` 分支运行 `npm ci`，再用 `FMM_API_ORIGIN=http://127.0.0.1:15790 npm run dev:multiplayer` 启动网页，通过 `http://127.0.0.1:4390` 登录。服务端不托管页面。回环以外的连接需启用 TLS，客户端的来源也需进入白名单。
+返回 204 与 `X-FMM-Protocol: fmm-v6` 后，在 `multiplayer-web` 分支运行 `npm ci`，再用 `FMM_API_ORIGIN=http://127.0.0.1:15790 npm run dev:multiplayer` 启动网页，通过 `http://127.0.0.1:4390` 登录。服务端不托管页面。回环以外的连接需启用 TLS，客户端的来源也需进入白名单。
 
 ## 自建与运维
 

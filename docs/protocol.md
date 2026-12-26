@@ -1,12 +1,20 @@
-# 联机协议 fmm-v5
+# 联机协议 fmm-v6
 
 入口代码见 [http.rs](../src/http.rs)、[session.rs](../src/session.rs)、[wire.rs](../src/wire.rs)、[wire.ts](https://github.com/patrick-0079/fmm-2027-new-year-client/blob/multiplayer-base/client/src/protocol/wire.ts) 和 [room.ts](https://github.com/patrick-0079/fmm-2027-new-year-client/blob/multiplayer-base/client/src/session/room.ts)。服务只返回接口数据及协议状态。前端从自身源加载，直接访问游戏 HTTPS 和 WSS。
 
 ## 版本与固定样本
 
-[版本文件](../protocol/version.json) 与[消息清单](../protocol/messages.json)由服务端维护。登录前用 HEAD 检查 X-FMM-Protocol，并核对新服务器提供的 X-FMM-Catalog 与 X-FMM-Server-Version。客户端与服务端包版本可不同。若协议标识或已声明的目录摘要不符，中止登录并提示升级。已有 fmm-v5 服务器未返回可选摘要时沿用协议标识。握手仍独立验证协议与票据。
+[版本文件](../protocol/version.json) 与[消息清单](../protocol/messages.json)由服务端维护。登录前用 HEAD 检查 X-FMM-Protocol，并核对新服务器提供的 X-FMM-Catalog 与 X-FMM-Server-Version。客户端与服务端包版本可不同。若协议标识或已声明的目录摘要不符，中止登录并提示升级。旧版 v5 与 v6 不可混用。握手仍独立验证协议与票据。
 
 跨仓库校验涵盖[登录帧、移动与四款小游戏](../protocol/fixtures/)和服务端压缩器的合成向量。目录或物品顺序变化时需要在两端重新验证。
+
+## 星湾和个人游园册
+
+主地图的 x 取 −140 到 140 米，z 取 −90 到 325 米，y 取 −40 到 40 米。上下行移动帧格式不变，仍在有符号 16 位厘米坐标范围内。书页和海底在主地图内，花海仍用独立坐标系。移动设施使用独占座位，广播当前乘客位置。下车和断开时释放座位。
+
+- 游园册沿用 find 请求，category 为 journey，id 必须出现在目录中。账号由会话决定。拾取、折纸、书签、挑战和合成标记只回填到本人档案。机关和演出可以共享，其他人收到事件不会获得相应进度。
+- 七种纪念烟花通过 go 请求内的 fable 命令播放，复用 MessagePack 和动作确认。id 对应收藏，center 为三维中心，yaw 和 pitch 用弧度，size 取 1 到 9。服务端按角色核验拥有权、位置和 1.8 秒冷却。仅广播获准的特效。室内、海底和书中等近景小烟花在本人设备上绘制。
+- 登录、切换玩家和断线重连后以当前账号的档案及其待保存标记为准。旧版档案缺少 journey 时按空册处理。独立回环测试见 [starbay.mjs](../tests/starbay.mjs)。
 
 ## 身份和会话
 
@@ -14,13 +22,13 @@
 
 | 请求 | 约束及结果 |
 | --- | --- |
-| `HEAD /api/login` | 允许的来源可探活，204 和 `X-FMM-Protocol: fmm-v5`。不返回账号和在线数据 |
+| `HEAD /api/login` | 允许的来源可探活，204 和 `X-FMM-Protocol: fmm-v6`。不返回账号和在线数据 |
 | `OPTIONS` | 仅为声明的 HTTP 接口做跨域预检，不提供游戏数据 |
 | `POST /api/login` | 唯一公开业务接口，二进制请求体最多 2 KiB。两次 OPAQUE 交换，挑战单次有效、绑定来源 IP、30 秒过期。成功签发 12 小时内存会话，同时撤销同账号旧会话 |
 | `GET /api/me` | 本人信息，校验会话 |
 | `POST /api/ticket` | 本人一次性 WebSocket 票据，10 秒过期。已满员返回 409 |
 | `POST /api/logout` | 撤销本次登录、未用票据和对应的连接 |
-| `GET /ws` | 升级时按顺序提供 `fmm-v5` 和 `ticket.<票据>` 两个子协议值，只协商前者。入场前复核会话 |
+| `GET /ws` | 升级时按顺序提供 `fmm-v6` 和 `ticket.<票据>` 两个子协议值，只协商前者。入场前复核会话 |
 
 有业务正文的 HTTPS 请求和响应都用 `application/octet-stream`，格式为 `0x60`、一个 MessagePack 对象和小端 CRC32。取票与退出发送空对象。拒绝 JSON、尾随数据和未知字段。认证消息不压缩。HTTP 状态行、头部、预检、探活和 WebSocket 握手仍用浏览器标准协议。
 

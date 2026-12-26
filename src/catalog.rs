@@ -21,6 +21,17 @@ pub struct District {
 }
 
 #[derive(Deserialize)]
+pub struct Balloon {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub rx: f64,
+    pub ry: f64,
+    pub rz: f64,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Catalog {
     pub zones: Map<String, District>,
@@ -36,6 +47,7 @@ pub struct Catalog {
     pub launchers: Set<String>,
     pub supplies: Vec<String>,
     pub targets: Vec<String>,
+    pub ridge_balloons: Vec<Balloon>,
     pub buds: Map<String, String>,
     pub suits: Vec<String>,
     pub collectibles: Collection,
@@ -54,6 +66,19 @@ pub static GAME: LazyLock<Catalog> = LazyLock::new(|| {
         serde_json::from_str(include_str!("../protocol/catalog.json")).expect("game catalog");
     assert_eq!(catalog.badge_count, BADGES);
     assert!(catalog.supplies.len() <= 255);
+    assert_eq!(catalog.ridge_balloons.len(), 5);
+    assert_eq!(
+        catalog.zones["ridge"].impacts,
+        catalog
+            .ridge_balloons
+            .iter()
+            .map(|b| b.id.clone())
+            .collect::<Set<_>>()
+    );
+    assert!(catalog.ridge_balloons.iter().all(|b| {
+        [b.x, b.y, b.z].into_iter().all(f64::is_finite)
+            && [b.rx, b.ry, b.rz].into_iter().all(|r| r > 0.0 && r <= 1.0)
+    }));
     assert_eq!(
         catalog.surfaces,
         crate::art::PARTS.map(str::to_owned).into()
@@ -61,6 +86,12 @@ pub static GAME: LazyLock<Catalog> = LazyLock::new(|| {
     assert_eq!(catalog.pixels, 256);
     catalog
 });
+
+pub fn collectible(category: &str, id: &str) -> bool {
+    GAME.collectibles
+        .get(category)
+        .is_some_and(|allowed| allowed.contains(id))
+}
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]

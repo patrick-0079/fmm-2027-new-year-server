@@ -7,6 +7,10 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod gallery;
+#[cfg(test)]
+mod starbay_tests;
+
 const FIRE_MS: i64 = 1000;
 const LARGE_MS: i64 = 2000;
 const SNOW_MS: i64 = 240;
@@ -65,18 +69,52 @@ pub struct Stand {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
-    Held { item: Option<String> },
-    Tripod { stand: Option<Stand> },
+    Held {
+        item: Option<String>,
+    },
+    Tripod {
+        stand: Option<Stand>,
+    },
     Rise,
-    Sit { key: String },
-    Gesture { kind: String },
-    Dress { dress: Dress },
-    Launch { flight: Flight },
-    Tend { item: String, pos: Point, seed: u64 },
-    Use { item: String },
-    Interact { zone: String, target: String },
-    Impact { zone: String, target: String },
-    Align { zone: String, target: String },
+    Sit {
+        key: String,
+    },
+    Gesture {
+        kind: String,
+    },
+    Fable {
+        id: String,
+        center: Point,
+        yaw: f64,
+        pitch: f64,
+        size: f64,
+    },
+    Dress {
+        dress: Dress,
+    },
+    Launch {
+        flight: Flight,
+    },
+    Tend {
+        item: String,
+        pos: Point,
+        seed: u64,
+    },
+    Use {
+        item: String,
+    },
+    Interact {
+        zone: String,
+        target: String,
+    },
+    Impact {
+        zone: String,
+        target: String,
+    },
+    Align {
+        zone: String,
+        target: String,
+    },
 }
 #[derive(Clone)]
 pub struct Prop {
@@ -160,6 +198,8 @@ pub struct Avatar {
     carry: Carry,
     pub stand: Option<Stand>,
     pub snow: i64,
+    pub fable_ready: i64,
+    gallery: gallery::Gallery,
     shot: i64,
 }
 pub struct Applied {
@@ -185,6 +225,8 @@ impl Avatar {
             },
             stand: None,
             snow: 0,
+            fable_ready: 0,
+            gallery: Default::default(),
             shot: 0,
         }
     }
@@ -206,11 +248,7 @@ impl Avatar {
         state
     }
     pub fn can_collect(&self, category: &str, id: &str) -> Decision<bool> {
-        if !GAME
-            .collectibles
-            .get(category)
-            .is_some_and(|list| list.contains(id))
-        {
+        if !crate::catalog::collectible(category, id) {
             return Err(DENIED);
         }
         Ok(!self
@@ -309,6 +347,52 @@ impl Avatar {
         }
         Ok(())
     }
+    fn fable(
+        &mut self,
+        id: &str,
+        center: Point,
+        yaw: f64,
+        pitch: f64,
+        size: f64,
+        at: i64,
+    ) -> Decision<()> {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let p = self.position()?;
+        if self.meadow
+            || self.seat.is_some()
+            || !p.valid_in(false)
+            || p.y < -0.57
+            || (p.x < -50.0 && p.z >= 140.0)
+            || !matches!(
+                id,
+                "keepsakeHare3"
+                    | "keepsakeKite3"
+                    | "keepsakeFish3"
+                    | "keepsakeComet3"
+                    | "keepsakeWheel3"
+                    | "keepsakeJelly3"
+                    | "keepsakeWhale3"
+            )
+            || self.can_collect("journey", id)?
+            || !(-172.0..=172.0).contains(&center.x)
+            || !(-122.0..=354.0).contains(&center.z)
+            || !(1.0..=72.0).contains(&center.y)
+            || p.distance(center) > 31.0
+            || !(-PI..=PI).contains(&yaw)
+            || !(-FRAC_PI_2..=FRAC_PI_2).contains(&pitch)
+            || !(1.0..=9.0).contains(&size)
+        {
+            return Err(DENIED);
+        }
+        if reliability::safe() {
+            return Err(THROTTLED);
+        }
+        if at < self.fable_ready {
+            return Err("纪念烟花每 1.8 秒可放一次");
+        }
+        self.fable_ready = at.saturating_add(1800);
+        Ok(())
+    }
     pub fn act(&mut self, world: &mut World, cmd: &mut Command, at: i64) -> Decision<Applied> {
         use Command::*;
         if self.meadow
@@ -327,6 +411,15 @@ impl Avatar {
             _ => "interact",
         };
         match cmd {
+            Fable {
+                id,
+                center,
+                yaw,
+                pitch,
+                size,
+            } => {
+                self.fable(id, *center, *yaw, *pitch, *size, at)?;
+            }
             Held { item } => {
                 if item.as_ref().is_some_and(|k| !GAME.hands.contains(k)) {
                     return Err(DENIED);
@@ -413,6 +506,10 @@ impl Avatar {
                         return Err("请稍等再扔雪球");
                     }
                     self.snow = at;
+                    if !self.meadow {
+                        let player = self.position()?;
+                        self.gallery.launch(player, f, at);
+                    }
                 } else {
                     if !GAME.supplies.contains(&f.item) {
                         return Err(DENIED);
@@ -471,7 +568,11 @@ impl Avatar {
                 let district = GAME.zones.get(zone).ok_or(DENIED)?;
                 match kind {
                     "impact" => {
-                        if !district.impacts.contains(target) || at - self.shot > 5500 {
+                        if !district.impacts.contains(target)
+                            || self.shot == 0
+                            || !(0..=5500).contains(&at.saturating_sub(self.shot))
+                            || (zone == "ridge" && !self.gallery.consume(target, at))
+                        {
                             return Err(DENIED);
                         }
                     }

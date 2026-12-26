@@ -167,6 +167,9 @@ pub struct Hub {
     capacity: usize,
     members: BTreeMap<u16, Member>,
     cooldowns: BTreeMap<u16, [i64; 3]>,
+    // A short-lived visual effect has its own limit. Keep the normal,
+    // heavy and snowball cooldown layout stable for old recovery records.
+    fable_wait: BTreeMap<u16, i64>,
     last_place: BTreeMap<u16, (i64, bool, Pose, i64)>,
     serial: u64,
     revision: u32,
@@ -207,6 +210,7 @@ impl Hub {
             capacity,
             members: BTreeMap::new(),
             cooldowns: BTreeMap::new(),
+            fable_wait: BTreeMap::new(),
             last_place: BTreeMap::new(),
             serial: 0,
             revision: 0,
@@ -373,6 +377,7 @@ impl Hub {
         let table = self.tables.resume(id).filter(|_| key.is_none());
         let mut avatar = Avatar::new(id, data);
         avatar.restore_cooldowns(self.started, self.cooldowns.remove(&id).unwrap_or_default());
+        avatar.fable_ready = self.fable_wait.remove(&id).unwrap_or_default();
         // Restoring a coordinate never resurrects an abandoned match.
         // Let the ordinary map-transition validation handle outdoor movement.
         let mut return_to = self
@@ -525,6 +530,9 @@ impl Hub {
             }
             self.directory = None;
             let ready = m.avatar.base_deadlines();
+            if m.avatar.fable_ready > crate::now() {
+                self.fable_wait.insert(id, m.avatar.fable_ready);
+            }
             if ready.into_iter().max().unwrap_or(0).saturating_add(120_000) > crate::now() {
                 self.cooldowns.insert(id, ready);
             }
@@ -1049,6 +1057,7 @@ impl Hub {
             self.last_place.retain(|_, v| v.0 > at);
             self.cooldowns
                 .retain(|_, ready| ready.iter().any(|&v| v.saturating_add(120_000) > at));
+            self.fable_wait.retain(|_, ready| *ready > at);
             self.store.audit();
             self.revoke(at);
             let idle: Vec<_> = self

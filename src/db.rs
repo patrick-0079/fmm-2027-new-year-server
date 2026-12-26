@@ -366,12 +366,7 @@ impl Database {
             let mut rows = q.query([id])?;
             while let Some(row) = rows.next()? {
                 let (k, v): (String, String) = (row.get(0)?, row.get(1)?);
-                ensure!(
-                    GAME.collectibles
-                        .get(&k)
-                        .is_some_and(|ids| ids.contains(&v)),
-                    "收集进度损坏"
-                );
+                ensure!(catalog::collectible(&k, &v), "收集进度损坏");
                 collected.entry(k).or_default().insert(v);
             }
         }
@@ -430,6 +425,7 @@ impl Database {
         })
     }
     pub fn find(&self, id: u16, category: &str, item: &str) -> Result<()> {
+        ensure!(catalog::collectible(category, item), "未知的收集项目");
         crate::metrics::Count::FindUpdates.hit();
         let inserted = self
             .sql
