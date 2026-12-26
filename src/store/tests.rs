@@ -94,7 +94,10 @@ async fn journey_is_a_durable_allowlisted_find_private_to_one_profile() -> Resul
     let (mut db, stamp) = setup(Path::new(":memory:"))?;
     let name = "other_fixture";
     let record = auth::register(&db.setup, &auth::identifier(name), &auth::new_password())?;
-    db.admin("add", name, Some("雪花"), Some(&record))?;
+    let add: crate::admin::Operation = serde_json::from_value(serde_json::json!({
+        "action": "add", "account": name, "nickname": "雪花", "record": record
+    }))?;
+    add.apply(&mut db)?;
     let other = db.accounts()?.by_id[&2].id;
     db.enter(other.id)?;
     let initial = db.enter(stamp.user.id)?;
