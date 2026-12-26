@@ -126,6 +126,98 @@ async fn journey_is_a_durable_allowlisted_find_private_to_one_profile() -> Resul
 }
 
 #[tokio::test]
+async fn pack_reload_is_private_ordered_and_fenced_by_the_current_epoch() -> Result<()> {
+    use crate::pack::{Pack, SLOTS};
+    let (db, stamp) = setup(Path::new(":memory:"))?;
+    // Read an old save lacking the optional table through the real upgrade path.
+    db.sql.execute("DROP TABLE player_packs", [])?;
+    db.find(stamp.user.id, "pieces", "ribbon")?;
+    assert_eq!(Database::check_profiles(&db.sql)?, (1, 1));
+    db.sql.execute_batch(include_str!("../progress.sql"))?;
+    let (w, _, fence) = Writer::start(db)?;
+    let legacy = w.load(stamp.user)?.await??;
+    assert_eq!(legacy.epoch, stamp.epoch);
+    assert!(legacy.pack.is_none());
+    assert!(legacy.collected["pieces"].contains("ribbon"));
+    let mut layout = Pack {
+        slots: vec![None; SLOTS],
+        selected: 5,
+    };
+    layout.slots[5] = Some("camera".into());
+    layout.slots[SLOTS - 1] = Some("ribbon".into());
+    let change = Change::Pack(layout.clone());
+    let mut first = w.save(stamp, change)?;
+    first.done.close();
+    let mut other = layout.clone();
+    other.selected = 0;
+    let second = w.save(
+        Stamp {
+            connection: 10,
+            ..stamp
+        },
+        Change::Pack(other.clone()),
+    )?;
+    // The replacement login can race the original lost receipt.
+    let restored = w.load(stamp.user)?.await??;
+    assert_eq!(restored.pack.as_ref(), Some(&layout));
+    assert_eq!(restored.collected, legacy.collected);
+    assert_eq!(restored.version, 1);
+    assert_eq!(first.resolve().await.1, Receipt::Committed);
+    assert_eq!(second.resolve().await.1, Receipt::Stale);
+    assert_eq!(
+        w.save(stamp, Change::Pack(layout.clone()))?
+            .resolve()
+            .await
+            .1,
+        Receipt::Committed
+    );
+    let newer = Stamp {
+        version: 1,
+        connection: 10,
+        seq: 2,
+        ..stamp
+    };
+    assert_eq!(
+        w.save(newer, Change::Pack(other.clone()))?
+            .resolve()
+            .await
+            .1,
+        Receipt::Committed
+    );
+    assert_eq!(w.load(stamp.user)?.await??.pack, Some(other));
+    w.admin(serde_json::from_value(
+        serde_json::json!({"action":"clear-progress","account":"local_fixture"}),
+    )?)?
+    .await??;
+    assert!(!fence.valid(stamp.user));
+    let fresh = w.refresh().unwrap().by_id[&stamp.user.id].id;
+    let reset = w.load(fresh)?.await??;
+    assert!(reset.pack.is_none() && reset.collected.values().all(|v| v.is_empty()));
+    assert_ne!(reset.epoch, stamp.epoch);
+    assert_eq!(
+        w.save(
+            Stamp {
+                version: 2,
+                seq: 3,
+                ..newer
+            },
+            Change::Pack(layout)
+        )?
+        .resolve()
+        .await
+        .1,
+        Receipt::Stale
+    );
+    w.call(|s| {
+        ensure!(!s.db.sql.prepare("SELECT 1 FROM player_packs")?.exists([])?);
+        Ok(())
+    })?
+    .await??;
+    verify(&w).await?;
+    w.stop().await
+}
+
+#[tokio::test]
 async fn reset_fences_late_batches_and_old_authority() -> Result<()> {
     let (db, s) = setup(Path::new(":memory:"))?;
     let (w, _, fence) = Writer::start(db)?;

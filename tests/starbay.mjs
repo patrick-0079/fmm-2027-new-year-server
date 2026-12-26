@@ -76,7 +76,9 @@ async function joinWorld(token, expected) {
   const client = await connect(token, (m) => {
     if (m.type === 'event' && m.event.type === 'fable') fireworks.push(m.event.id)
     else if (m.type !== 'welcome' && m.type !== 'result' && m.type !== 'positions') {
-      leaked ||= /"journey"|"keepsake\w+"/.test(JSON.stringify(m))
+      const publicHand = m.type === 'event' && m.event.type === 'held'
+      const text = JSON.stringify(m)
+      leaked ||= /"journey"|"pack"|"slots"/.test(text) || (!publicHand && /"keepsake\w+"/.test(text))
     }
   })
   sockets.add(client.ws)
@@ -84,7 +86,7 @@ async function joinWorld(token, expected) {
   const { profile, peers, scenes } = client.welcome
   assert.equal(client.ws.protocol, version.protocol)
   assert.deepEqual((profile.collection.journey ?? []).toSorted(), expected.toSorted())
-  for (const peer of peers) assert(!('profile' in peer || 'collection' in peer || 'journey' in peer))
+  for (const peer of peers) assert(!('profile' in peer || 'collection' in peer || 'journey' in peer || 'pack' in peer))
   for (const zone of Object.keys(catalog.zones)) assert(Array.isArray(scenes[zone]))
   return Object.assign(client, { fireworks, checkPrivacy: () => assert(!leaked, 'private item broadcast') })
 }
@@ -267,6 +269,42 @@ async function discoveries(a, b) {
   await denied(b.go(firework))
 }
 
+function layout(selected, hand, last) {
+  const slots = Array(99).fill(null)
+  slots[selected] = hand
+  slots[98] = last
+  return { slots, selected }
+}
+const packA = layout(8, prizes[0], 'camera')
+const packB = layout(0, 'camera', 'sparkler')
+const save = (p, pack) => p.request({ type: 'pack', ...pack })
+async function layouts(a, b) {
+  for (const p of [a, b]) assert.equal(p.welcome.profile.pack, null)
+  const hand = { type: 'held', item: prizes[0] }
+  await denied(b.go(hand))
+  await share(a, b, hand)
+  await share(a, b, { type: 'held', item: null })
+  for (const bad of [
+    { ...packB, selected: -1 }, { ...packB, selected: 9 },
+    { ...packB, slots: packB.slots.slice(1) }, { ...packB, slots: [...packB.slots, null] },
+    layout(0, 'camera', 'camera'), layout(0, 'keepsakeFake1', 'camera'),
+  ]) {
+    const receipt=await save(b, bad)
+    assert(receipt.error && !receipt.retryMs && !receipt.event)
+  }
+  for(const item of [prizes[0], 'craft.hare','bookTaken','parade','helium','shell','moonbell']) {
+    const receipt=await save(b, layout(0, item, 'camera'))
+    assert(receipt.error && receipt.retryMs > 0 && !receipt.event)
+    await denied(b.go({type:'held',item}))
+  }
+  for (const receipt of await Promise.all([save(a,packA),save(b,packB)])) {
+    assert(!receipt.error && !receipt.event && !receipt.pack && !receipt.pending)
+  }
+  // A retry after a missing acknowledgement is idempotent and needs no more writes.
+  for (let i=0;i<5;i++) assert(!(await save(a,packA)).error)
+  b.checkPrivacy()
+}
+
 try {
   const loginA = register('旅人甲')
   const loginB = register('旅人乙')
@@ -279,6 +317,8 @@ try {
   await positions(a, b)
   await discoveries(a, b)
   await delay(1050) // ordinary command budget is 32 messages per second
+  await layouts(a,b)
+  await delay(1050)
   await seats(a, b, firework)
   await prisms(a, b)
   await gallery(a, b)
@@ -293,6 +333,7 @@ try {
   const collected = [...prizes, 'keepsakeHare1']
   a = await joinWorld(token, collected)
   assert.equal(a.welcome.peers[0].seat, wheel)
+  assert.deepEqual(a.welcome.profile.pack, packA)
   const { ridge } = a.welcome.scenes
   assert.equal(count(ridge, 'ridgeIllumination'), 2)
   assert.equal(count(ridge, 'ridgeRange'), 1)
@@ -320,10 +361,12 @@ try {
   await start()
   const restoredA = await joinWorld(await loginA(), collected)
   const restoredB = await joinWorld(await loginB(), ['keepsakeKite1'])
+  assert.deepEqual(restoredA.welcome.profile.pack, packA)
+  assert.deepEqual(restoredB.welcome.profile.pack, packB)
   move(restoredB, stage)
   await denied(restoredB.go(firework))
   await Promise.all([restoredA.close(), restoredB.close()])
-  console.log('Starbay loopback passed: map bounds, seats, prisms, balloons, seven fireworks and private saves')
+  console.log('Starbay loopback passed: map bounds, seats, prisms, balloons, fireworks, private packs and held permissions')
 } finally {
   await stop()
   rmSync(temp, { recursive: true, force: true })

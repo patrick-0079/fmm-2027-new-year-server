@@ -44,6 +44,30 @@ fn read_client_actions_and_reproduce_server_frames() {
             let body = payload(&frame).unwrap();
             let data = &case["value"];
             match case["kind"].as_str().unwrap() {
+                "pack" => {
+                    let Some(Request::Pack {
+                        seq,
+                        slots,
+                        selected,
+                    }) = parse(body)
+                    else {
+                        panic!("invalid pack fixture")
+                    };
+                    assert_eq!(
+                        data,
+                        &json!({"type":"pack","seq":seq,"slots":slots,"selected":selected})
+                    );
+                    assert!(crate::pack::Pack { slots, selected }.valid());
+                }
+                "held" => {
+                    let Some(Request::Go { seq, command }) = parse(body) else {
+                        panic!("invalid held fixture")
+                    };
+                    assert_eq!(seq, data["seq"].as_u64().unwrap() as u32);
+                    assert_eq!(command, data["command"]);
+                    assert!(matches!(serde_json::from_value(command),
+                        Ok(crate::game::Command::Held {item:Some(id)}) if crate::catalog::GAME.hands.contains(&id)));
+                }
                 "api" => {
                     assert_eq!(&map::<Value>(body).unwrap(), data);
                     assert_eq!(seal(raw(data)).as_ref(), frame);

@@ -154,6 +154,11 @@ pub enum Request {
         category: String,
         id: String,
     },
+    Pack {
+        seq: u32,
+        slots: Vec<Option<String>>,
+        selected: i64,
+    },
 }
 
 // A compound frame is exactly one pose followed by one ordinary go

@@ -11,6 +11,7 @@ fn actor(id: u16, pos: Point) -> Avatar {
         suits: vec![suit],
         starlight: false,
         collected: Default::default(),
+        pack: None,
         last_dress: 0,
         last_large: 0,
         last_fire: 0,
@@ -31,6 +32,74 @@ fn spot(s: &Spot) -> Point {
         y: s.y - 1.0,
         z: s.z,
     }
+}
+
+#[test]
+fn only_owned_items_can_be_held_and_the_last_shard_expires_the_others() {
+    use crate::pack::{Pack, SLOTS};
+    let mut player = actor(
+        2,
+        Point {
+            x: 0.,
+            y: 0.,
+            z: 0.,
+        },
+    );
+    let mut world = World::default();
+    let all = GAME.collectibles["journey"].clone();
+    for id in GAME.hands.iter().filter(|s| {
+        s.starts_with("keepsake")
+            || s.starts_with("craft.")
+            || matches!(s.as_str(), "parade" | "bookTaken")
+    }) {
+        let mut command = Command::Held {
+            item: Some(id.clone()),
+        };
+        assert!(player.act(&mut world, &mut command, 100).is_err());
+        player.data.collected.insert("journey".into(), all.clone());
+        let event = player.act(&mut world, &mut command, 101).unwrap().event;
+        assert_eq!(event["item"], id.as_str());
+        assert_eq!(player.public()["hand"], id.as_str());
+        player.data.collected.clear();
+    }
+    let mut shard = Command::Held {
+        item: Some("ribbon".into()),
+    };
+    assert!(player.act(&mut world, &mut shard, 102).is_err());
+    player
+        .data
+        .collected
+        .entry("pieces".into())
+        .or_default()
+        .insert("ribbon".into());
+    assert!(player.act(&mut world, &mut shard, 103).is_ok());
+    let mut pack = Pack {
+        slots: vec![None; SLOTS],
+        selected: 2,
+    };
+    pack.slots[2] = Some("ribbon".into());
+    player.data.pack = Some(pack);
+    assert!(!player.reconcile_bell());
+    player
+        .data
+        .collected
+        .insert("pieces".into(), GAME.collectibles["pieces"].clone());
+    assert!(player.reconcile_bell());
+    assert!(player.public()["hand"].is_null());
+    assert!(player.data.pack.as_ref().unwrap().slots[2].is_none());
+    assert!(player.act(&mut world, &mut shard, 104).is_err());
+    assert!(
+        player
+            .act(
+                &mut world,
+                &mut Command::Held {
+                    item: Some("moonbell".into())
+                },
+                105
+            )
+            .is_ok()
+    );
+    assert!(player.public().get("pack").is_none());
 }
 
 fn interaction(zone: &str, target: &str) -> Command {

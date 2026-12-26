@@ -7,6 +7,12 @@ CREATE TABLE IF NOT EXISTS profile_revisions(
     version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),
     ticket TEXT NOT NULL DEFAULT ''
 ) STRICT;
+-- Ordering only. Ownership continues to come from the catalog and finds.
+-- Both a full reset and a partial find reset invalidate this epoch.
+CREATE TABLE IF NOT EXISTS player_packs(
+    epoch INTEGER PRIMARY KEY REFERENCES profile_revisions(epoch) ON DELETE CASCADE,
+    layout TEXT NOT NULL
+) STRICT;
 CREATE TRIGGER IF NOT EXISTS clear_player_progress AFTER DELETE ON players BEGIN
     DELETE FROM profile_revisions WHERE player=OLD.id;
     DELETE FROM finds WHERE player=OLD.id;

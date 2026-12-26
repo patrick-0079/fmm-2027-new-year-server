@@ -38,6 +38,7 @@ pub struct Catalog {
     pub seats: Map<String, Spot>,
     pub meadow_seats: Map<String, Spot>,
     pub hands: Set<String>,
+    pub items: Set<String>,
     pub emotes: Set<String>,
     pub large_fireworks: Set<String>,
     pub lanterns: Set<String>,

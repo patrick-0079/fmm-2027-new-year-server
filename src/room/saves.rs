@@ -3,6 +3,7 @@
 use super::{Hub, INVALID, Pending, REVOKED, SLOW};
 use crate::{
     game::{Command, Decision},
+    pack::{Pack, owns},
     store::{Change, Discovery, Operation, Receipt, Stamp},
     wire::{Request, control},
 };
@@ -38,6 +39,45 @@ impl Hub {
             seq: m.last_seq,
         };
         let change: Decision<Option<Change>> = match request {
+            Request::Pack {
+                slots, selected, ..
+            } => {
+                let layout = Pack { slots, selected };
+                let data = &m.avatar.data;
+                // Echo is the only recoverable discovery that unlocks a slot.
+                // Never make a durable layout depend on an uncommitted find.
+                let pending_echo = || {
+                    layout.slots.iter().flatten().any(|k| k == "shell")
+                        && self.progress.pending(&Discovery {
+                            id,
+                            epoch: stamp.epoch,
+                            category: "secrets".into(),
+                            item: "echo".into(),
+                        })
+                };
+                if !layout.valid() {
+                    Err("背包布局无效")
+                } else if data.pack.as_ref() == Some(&layout) {
+                    Ok(None)
+                } else if pending_echo()
+                    || !layout
+                        .slots
+                        .iter()
+                        .flatten()
+                        .all(|k| owns(&data.collected, k))
+                {
+                    result["retryMs"] = json!(1200);
+                    Err("背包中有尚未解锁的物品")
+                } else if !m.packs.allow(at, 1000, 4)
+                    || self.store.pressure() >= 3
+                    || crate::reliability::disk() >= 3
+                {
+                    result["retryMs"] = json!(crate::reliability::retry_ms());
+                    Err("背包保存繁忙，请稍后再试")
+                } else {
+                    Ok(Some(Change::Pack(layout)))
+                }
+            }
             Request::Go { .. } => {
                 let Some(Command::Dress { dress }) = parsed else {
                     return Err(INVALID);
@@ -127,7 +167,12 @@ impl Hub {
             result["dressReady"] = json!(m.avatar.dress_ready());
         }
         let response = match status {
-            Receipt::Failed => Err(SAVE_ERROR),
+            Receipt::Failed => {
+                if matches!(&*op.change, Change::Pack(_)) {
+                    result["retryMs"] = json!(crate::reliability::retry_ms());
+                }
+                Err(SAVE_ERROR)
+            }
             Receipt::InvalidName => Err("昵称不可用，请换一个"),
             Receipt::Stale | Receipt::Unknown => {
                 // Do not guess success and do not let a stale in-memory version
@@ -143,6 +188,10 @@ impl Hub {
             Receipt::Committed => {
                 m.avatar.data.version += 1;
                 match &*op.change {
+                    Change::Pack(layout) => {
+                        m.avatar.data.pack = Some(layout.clone());
+                        Ok(None)
+                    }
                     Change::Name(name) => {
                         m.avatar.data.name = name.clone();
                         if let Some(a) = self.auth.users.by_id.get_mut(&id) {
@@ -161,7 +210,12 @@ impl Hub {
                             .entry(category.clone())
                             .or_default()
                             .insert(item.clone());
-                        Ok(None)
+                        if category == "pieces" && m.avatar.reconcile_bell() {
+                            Ok(Some(control(&json!({"type":"event","id":id,"at":at,
+                                "event":{"type":"held","item":null}}))))
+                        } else {
+                            Ok(None)
+                        }
                     }
                     Change::Dress(dress, when) => {
                         let old = &m.avatar.data.dress;

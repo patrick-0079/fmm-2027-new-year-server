@@ -11,6 +11,7 @@ mod game;
 mod http;
 mod metrics;
 use metrics::{Loop, Time};
+mod pack;
 #[cfg(test)]
 mod rehearsal;
 mod reliability;

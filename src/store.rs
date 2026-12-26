@@ -76,6 +76,7 @@ pub struct Discovery {
 }
 
 pub enum Change {
+    Pack(crate::pack::Pack),
     Dress(Box<Dress>, i64),
     Name(String),
     Unlock(String, String),
@@ -533,6 +534,7 @@ impl State {
                 }
             } else {
                 let result = match &*w.change {
+                    Change::Pack(layout) => self.db.save_pack(s.epoch, layout),
                     Change::Dress(d, at) => self.db.dress(id, d, *at),
                     Change::Name(n) => self.db.rename(id, n),
                     Change::Unlock(category, item) => self.db.find(id, category, item),

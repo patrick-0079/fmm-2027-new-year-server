@@ -89,6 +89,7 @@ struct Member {
     controls: Budget,
     bytes: Budget,
     rename: Budget,
+    packs: Budget,
     directory: Budget,
     latency: Option<u16>,
 }
@@ -458,6 +459,7 @@ impl Hub {
             controls: Budget::default(),
             bytes: Budget::default(),
             rename: Budget::default(),
+            packs: Budget::default(),
             directory: Budget::default(),
             latency: None,
         };
@@ -816,22 +818,24 @@ impl Hub {
                 // A client that sent early must still receive Welcome first.
                 return m.send(&pong).then_some(Pending::Done).ok_or(SLOW);
             }
-            Request::Go { seq, .. } | Request::Rename { seq, .. } | Request::Find { seq, .. } => {
-                *seq
-            }
+            Request::Go { seq, .. }
+            | Request::Rename { seq, .. }
+            | Request::Find { seq, .. }
+            | Request::Pack { seq, .. } => *seq,
         };
         if seq <= m.last_seq {
             return Err(INVALID);
         }
         // Decode exactly once and reject an invalid compound command before it can move the player.
         let mut result = json!({"type":"result","seq":seq,"at":at});
-        if m.table.key.is_some() {
+        let packing = matches!(request, Request::Pack { .. });
+        if m.table.key.is_some() && !packing {
             m.last_seq = seq;
             return self
                 .reply(id, result, Err("请先离开牌桌"))
                 .map(|()| Pending::Done);
         }
-        if m.snow.key.is_some() {
+        if m.snow.key.is_some() && !packing {
             m.last_seq = seq;
             return self
                 .reply(id, result, Err("请先离开雪场"))
@@ -859,8 +863,11 @@ impl Hub {
                 return Err(SLOW);
             }
         }
-        if dressing || matches!(request, Request::Rename { .. } | Request::Find { .. }) {
+        if dressing || packing || matches!(request, Request::Rename { .. } | Request::Find { .. }) {
             if self.joining.contains_key(&id) {
+                if packing {
+                    result["retryMs"] = json!(crate::reliability::retry_ms());
+                }
                 return self
                     .reply(id, result, Err("正在恢复角色，请稍后重试"))
                     .map(|()| Pending::Done);
@@ -1026,7 +1033,7 @@ impl Hub {
                 }
                 Ok(Some(Self::effect(id, at, applied, result)))
             }
-            Request::Rename { .. } | Request::Find { .. } => unreachable!(),
+            Request::Rename { .. } | Request::Find { .. } | Request::Pack { .. } => unreachable!(),
         }
     }
     pub fn tick(&mut self, at: i64) {

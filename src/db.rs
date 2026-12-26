@@ -59,6 +59,7 @@ pub struct Character {
     pub starlight: bool,
     pub last_large: i64,
     pub collected: Collection,
+    pub pack: Option<crate::pack::Pack>,
     pub last_fire: i64,
     pub last_dress: i64,
 }
@@ -66,7 +67,7 @@ impl Character {
     pub fn profile(&self) -> Value {
         json!({"dress":self.dress,"suits":self.suits,
                "collection":self.collected,"earnable":["tide","clip","crown"],
-               "unlocks":[]})
+               "unlocks":[], "pack":self.pack})
     }
 }
 
@@ -409,6 +410,11 @@ impl Database {
                 (tx.last_insert_rowid(), 0)
             }
         };
+        let pack = tx
+            .prepare_cached("SELECT layout FROM player_packs WHERE epoch=?")?
+            .query_row([epoch], |r| r.get::<_, String>(0))
+            .optional()?
+            .and_then(|raw| crate::pack::Pack::restore(&raw, &collected));
         tx.commit()?;
         Ok(Character {
             epoch,
@@ -420,9 +426,22 @@ impl Database {
             starlight: perks.contains("starlight"),
             last_large,
             collected,
+            pack,
             last_fire,
             last_dress,
         })
+    }
+    pub fn save_pack(&self, epoch: i64, layout: &crate::pack::Pack) -> Result<()> {
+        ensure!(
+            self.sql
+                .prepare_cached(
+                    "INSERT INTO player_packs(epoch,layout) VALUES(?,?)
+               ON CONFLICT(epoch) DO UPDATE SET layout=excluded.layout"
+                )?
+                .execute(params![epoch, serde_json::to_string(layout)?])?
+                == 1
+        );
+        Ok(())
     }
     pub fn find(&self, id: u16, category: &str, item: &str) -> Result<()> {
         ensure!(catalog::collectible(category, item), "未知的收集项目");

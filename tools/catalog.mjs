@@ -12,6 +12,17 @@ assert.equal(digest('protocol/fixtures/snow/rink.json'), version.rinkSha256)
 assert.equal(new Set(config.supplies).size, config.supplies.length)
 assert(config.supplies.length <= 255 && config.supplies.length > 0)
 assert.equal(config.pixels, 256)
+// The driver, the permitted hands and the per-account progression rules
+// agree on which IDs can be placed in a pack. Supplies keep their old order.
+const chapters = ['hare', 'kite', 'fish', 'comet', 'wheel', 'jelly', 'whale']
+const souvenirs = chapters.flatMap((chapter) =>
+  [1, 2, 3].map((i) => 'keepsake' + chapter[0].toUpperCase() + chapter.slice(1) + i)
+)
+const prizes = chapters.map((chapter) => 'craft.' + chapter)
+assert.deepEqual(config.hands.slice(62), [...souvenirs, ...prizes, 'parade', 'bookTaken'])
+assert.equal(new Set(config.hands).size, config.hands.length)
+assert.deepEqual(config.collectibles.journey.filter((k) => k.startsWith('keepsake')), souvenirs)
+assert.deepEqual(config.collectibles.journey.filter((k) => k.startsWith('craft.')), prizes)
 // Multiplayer-only rewards must survive a catalog refresh from the base game.
 assert.deepEqual(Object.keys(config.outfits), config.suits)
 for (const key of ['cow', 'tide']) {

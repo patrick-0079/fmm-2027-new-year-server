@@ -239,6 +239,24 @@ impl Avatar {
             .get("pieces")
             .is_some_and(|held| GAME.collectibles["pieces"].is_subset(held))
     }
+    // The three shards stop being usable as soon as the bell is complete.
+    pub fn reconcile_bell(&mut self) -> bool {
+        if !self.has_bell() {
+            return false;
+        }
+        if let Some(pack) = &mut self.data.pack {
+            pack.prune(&self.data.collected);
+        }
+        if self
+            .hand
+            .as_ref()
+            .is_some_and(|k| GAME.collectibles["pieces"].contains(k))
+        {
+            self.hand = None;
+            return true;
+        }
+        false
+    }
     pub fn public(&self) -> Value {
         let mut state = json!({"id":self.id,"name":self.data.name,"dress":self.data.dress,"art":self.versions,
             "visible":true,"starlight":self.data.starlight,"seat":self.seat,"hand":self.hand,"carry":self.carry,"tripod":self.stand});
@@ -421,7 +439,10 @@ impl Avatar {
                 self.fable(id, *center, *yaw, *pitch, *size, at)?;
             }
             Held { item } => {
-                if item.as_ref().is_some_and(|k| !GAME.hands.contains(k)) {
+                if item
+                    .as_ref()
+                    .is_some_and(|k| !crate::pack::owns(&self.data.collected, k))
+                {
                     return Err(DENIED);
                 }
                 if self.hand != *item {
