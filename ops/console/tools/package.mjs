@@ -34,7 +34,7 @@ put(
     2
   ) + '\n'
 )
-for (const module of ['main', 'web', 'history', 'ssh', 'download', 'permissions']) {
+for (const module of ['main', 'web', 'desktop', 'history', 'ssh', 'download', 'permissions']) {
   const path = 'server/' + module + '.mjs'
   put(path, read(path))
 }
@@ -83,16 +83,14 @@ put(
   `# 芙芙的跨年夜 · 本机 Web 运维控制台
 
 在本目录运行 npm start 或 node server/main.mjs。需要 Node.js 24.12+，无需安装项目依赖。
-打开 http://127.0.0.1:47631/ 即可使用离线演示。按 Ctrl+C 或在已授权的「连接与偏好」中断开 SSH 后停止本机服务。
+启动后面板会在浏览器自动打开。关闭标签页后可在启动窗口按回车重开。直接打开 http://127.0.0.1:47631/ 可查看离线演示。
 
-管理服务器时请先单独配置受限 SSH 身份和远端 fmm-ops，并在本机 OpenSSH 配置中设置别名、核验主机指纹。
-授权时请打开服务生成的 open.html，或在网页中选择该文件。
-Windows 入口位于 %LOCALAPPDATA%\\fmm-ops-web\\open.html。
-Linux 与 macOS 使用 $XDG_STATE_HOME/fmm-ops-web/open.html，默认 ~/.local/state/fmm-ops-web/open.html。
-入口仅供本机用户使用，服务重启后会更换。请勿分享授权文件或将服务端口暴露给其他设备。
+管理服务器时请先配置受限 SSH 身份和远端 fmm-ops，在系统中核验主机指纹。
+填写主机名或 IP、SSH 端口，选择本机密钥并点击「保存并连接」。高级设置可填写远端用户名。也可使用本机 SSH 别名。
+在「下次自动连接」中选择目标，或选「手动连接」关闭。请勿分享启动链接或将端口暴露给其他设备。
 
-关闭标签页会断开 SSH。连接初始只读，后台及重连后自动锁定。
-别名、偏好和匿名汇总在本机私有目录中。备份下载到同一目录的 downloads 子目录，请妥善保管。
+关闭标签页会断开 SSH。连接初始只读，后台及重连后自动锁定。在启动窗口按 Ctrl+C 或断开 SSH 后点击「停止本机 Web 服务」退出。
+本机私有目录保存连接参数、密钥路径、偏好和匿名汇总。私钥留在原位置。备份下载到同一目录的 downloads 子目录，请妥善保管。
 详细操作、部署前提和回退流程见服务端源码中的 ops/README.md 及 ops/operations.md。
 `
 )

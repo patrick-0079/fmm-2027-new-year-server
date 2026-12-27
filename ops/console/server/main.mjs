@@ -1,19 +1,25 @@
 import { start } from './web.mjs'
 import { PublicError } from './history.mjs'
+import { openPanel } from './desktop.mjs'
 
 process.umask(0o077)
 try {
   const port = Number(process.env.FMM_OPS_PORT ?? 47631)
   const app = await start({ port })
-  const file = app.entry.split(/[\\/]/).at(-1)
-  const location =
-    process.platform === 'win32'
-      ? '%LOCALAPPDATA%\\fmm-ops-web\\'
-      : process.env.XDG_STATE_HOME
-        ? '$XDG_STATE_HOME/fmm-ops-web/'
-        : '~/.local/state/fmm-ops-web/'
   console.log('运维面板已在本机启动', app.origin)
-  console.log('请从本机私有目录打开授权入口', location + file)
+  const open = () =>
+    openPanel(app.launchUrl()).catch(() => {
+      console.error('无法打开浏览器，请检查系统默认浏览器后按回车重试')
+    })
+  if (!process.argv.includes('--no-open')) void open()
+  if (process.stdin.isTTY) {
+    console.log('关闭标签页后，在此窗口按回车可重新打开面板')
+    process.stdin.on('data', open)
+    app.closed.then(() => {
+      process.stdin.off('data', open)
+      process.stdin.pause()
+    })
+  }
   console.log('按 Ctrl+C 关闭服务并断开 SSH')
   let closing = false
   const stop = async () => {

@@ -20,21 +20,37 @@ import {
   LockKeyholeOpen,
   Terminal,
   CirclePlay,
-  Plus,
-  Trash2,
   Activity,
   ChevronsUpDown,
   Menu,
   type LucideIcon,
 } from 'lucide-react'
-import { Context, useApi, pages, allow, invoke, listen, stream, pair, type Page, type Action } from './api'
-import { label, roles, time, bytes, type Row, type Sample, type Settings, type Link } from './model'
+import { Context, useApi, pages, allow, invoke, listen, stream, type Page, type Action } from './api'
+import {
+  label,
+  roles,
+  time,
+  bytes,
+  type Row,
+  type Sample,
+  type Settings,
+  type Link,
+  type SshTarget,
+} from './model'
+import { Connections } from './Connections'
 import { Card, KV, Switch, Modal, Notice, Badge } from './ui'
 import { Players, Accounts, Rooms } from './people'
 import { Events, Protection, Backups, Operations, Service, Festival } from './operations'
 
 const Monitoring = lazy(() => import('./monitoring'))
-const initial: Settings = { profiles: [], interval: 10, notifications: false, background: true }
+const initial: Settings = {
+  profiles: [],
+  direct: [],
+  autoConnect: '',
+  interval: 10,
+  notifications: false,
+  background: true,
+}
 const groups: [string, [Page, LucideIcon][]][] = [
   [
     '实时监控',
@@ -139,6 +155,7 @@ export default function App() {
   const preview = useRef<typeof import('./demo') | null>(null)
   const epoch = useRef(0)
   const pending = useRef(false)
+  const opened = useRef(false)
   const scheduled = useRef<number[]>([])
   const alias = useRef('')
   const active = useRef(false)
@@ -293,6 +310,14 @@ export default function App() {
     }
   }, [])
   useEffect(() => {
+    // Only the first authorized settings event of this page may initiate a connection.
+    // Changing a preference, ending a demo or manually disconnecting must never trigger one.
+    if (!paired || opened.current) return
+    opened.current = true
+    if (settings.autoConnect && !demo && !alias.current && link.state === 'disconnected')
+      void connect(settings.autoConnect)
+  }, [paired, settings.autoConnect, demo, link.state])
+  useEffect(() => {
     if (!paired || !ready || demo) return
     let last = Date.now(),
       reported = 0,
@@ -353,18 +378,29 @@ export default function App() {
       .catch((e) => hint('读取本地历史失败 ' + String(e), true))
   }, [ready, demo, link.alias])
   async function save(next: Settings) {
+    const token = epoch.current
     try {
-      if (!paired) return
+      if (!paired) return false
       if (next.notifications && !settings.notifications) {
         if (!('Notification' in window) || (await Notification.requestPermission()) !== 'granted')
           throw Error('浏览器未授予通知权限')
       }
-      await invoke('save_settings', { settings: next })
-      notify.current = next.notifications
-      setSettings(next)
+      if (epoch.current !== token) return false
+      const saved = await invoke<Settings>('save_settings', { settings: next })
+      if (epoch.current !== token) return false
+      notify.current = saved.notifications
+      setSettings(saved)
+      return true
     } catch (e) {
       hint(String(e), true)
+      return false
     }
+  }
+  async function saveConnection(alias: string, target: SshTarget, edit: boolean, automatic: boolean) {
+    const token = epoch.current
+    const saved = await invoke<Settings>('save_connection', { alias, target, edit, automatic })
+    if (epoch.current !== token) throw Error('本机面板会话已变更，请刷新配置')
+    setSettings(saved)
   }
   async function connect(name: string, offline = false) {
     if (pending.current || (!offline && !paired)) return
@@ -386,7 +422,6 @@ export default function App() {
       go('home')
     } catch (e) {
       if (token === epoch.current) setLink({ state: 'disconnected', alias: name, message: String(e) })
-      hint(String(e), true)
     } finally {
       pending.current = false
     }
@@ -506,7 +541,7 @@ export default function App() {
       <div className="empty">
         <Unplug />
         <h3>本机 Web 服务已停止</h3>
-        <p>可以关闭此标签页。下次运行 npm start 后，请重新打开本机授权入口。</p>
+        <p>可以关闭此标签页。下次启动时将自动打开面板。</p>
       </div>
     )
   return (
@@ -525,6 +560,7 @@ export default function App() {
         unlock,
         settings,
         save,
+        saveConnection,
         connect,
         disconnect,
         rpc,
@@ -711,89 +747,25 @@ export default function App() {
 }
 
 function Preferences() {
-  const { settings, save, connect, link, ready, traffic, demo, openReport, paired, hint } = useApi()
-  const [name, setName] = useState('')
+  const { settings, save, connect, link, ready, traffic, demo, paired, hint } = useApi()
   const [quit, setQuit] = useState(false)
-  const valid = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(name) && !settings.profiles.includes(name)
   const idle = link.state === 'disconnected'
   return (
     <div className="grid prefs">
       <Card wide className="intro">
         <div>
           <h2>芙芙 · 运维控制台</h2>
-          <p>使用本机 OpenSSH 配置中的别名与密钥。连接仅访问授权的 fmm-ops 接口。</p>
+          <p>选择 SSH 密钥，填写主机和端口。连接后默认只读。</p>
         </div>
         <Activity />
       </Card>
       <Card title="SSH 配置" right={<Badge tone={ready ? 'good' : 'muted'}>{label(link.state)}</Badge>}>
         {!paired && (
-          <>
-            <Notice>当前可查看离线演示。使用本机授权入口后，即可管理 SSH 连接。</Notice>
-            <p>打开本机授权入口，或在下方选择该文件。文件只在浏览器内读取，请勿分享。</p>
-            <code className="entryPath">
-              {/Windows/i.test(navigator.userAgent)
-                ? '%LOCALAPPDATA%\\fmm-ops-web\\'
-                : '~/.local/state/fmm-ops-web/'}
-              {location.port === '47631' ? 'open.html' : 'open-' + location.port + '.html'}
-            </code>
-            <label>
-              本机授权文件
-              <input
-                type="file"
-                accept=".html"
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  if (file) pair(file).catch((err) => hint(String(err), true))
-                }}
-              />
-            </label>
-          </>
+          <Notice>此页可查看离线演示。请使用启动器自动打开的面板，或在启动窗口按回车重新打开。</Notice>
         )}
         {link.message && <Notice tone="danger">{link.message}</Notice>}
-        {settings.profiles.map((alias) => (
-          <div className="profile" key={alias}>
-            <Terminal />
-            <strong>{alias}</strong>
-            <button className="right" disabled={!idle} onClick={() => openReport(alias)}>
-              本机报表
-            </button>
-            <button className="primary" disabled={!idle} onClick={() => connect(alias)}>
-              连接
-            </button>
-            <button
-              aria-label="移除别名"
-              disabled={link.alias === alias && !idle}
-              onClick={() => save({ ...settings, profiles: settings.profiles.filter((v) => v !== alias) })}
-            >
-              <Trash2 />
-            </button>
-          </div>
-        ))}
-        {paired && (
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (!valid) return
-              save({ ...settings, profiles: [...settings.profiles, name] })
-              setName('')
-            }}
-          >
-            <input
-              className="grow"
-              value={name}
-              placeholder="本地 SSH 别名"
-              aria-label="本地 SSH 别名"
-              maxLength={63}
-              onChange={(e) => setName(e.target.value.trim())}
-            />
-            <button disabled={!valid}>
-              <Plus />
-              保存别名
-            </button>
-          </form>
-        )}
-        <p>首次使用请先在系统中核验服务器指纹，确认密钥可用。此处不保存密码或私钥。</p>
+        {paired && !demo && <Connections />}
+        <p>首次连接请先在本机核验主机指纹。面板只保存配置和密钥路径，不保存密码或私钥内容。</p>
         <button disabled={!idle || demo} onClick={() => connect('离线示例', true)}>
           <CirclePlay />
           查看离线演示

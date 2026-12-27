@@ -1,9 +1,17 @@
 export type Row = Record<string, any>
 export type Settings = {
   profiles: string[]
+  direct: string[]
+  autoConnect: string
   interval: number
   notifications: boolean
   background: boolean
+}
+export type SshTarget = {
+  host: string
+  port: number
+  user: string
+  keyPath: string
 }
 export type Link = {
   state: 'offline' | 'connected' | 'connecting' | 'disconnected'

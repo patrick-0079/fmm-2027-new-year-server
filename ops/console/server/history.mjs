@@ -64,18 +64,19 @@ const festivals = [
 ]
 
 export function settings(input) {
-  const { profiles, interval, notifications, background } = input
+  const { profiles, interval, notifications, background, autoConnect = '' } = input
   requireValue(
     Array.isArray(profiles) &&
       profiles.length <= 50 &&
       profiles.every(validAlias) &&
       new Set(profiles).size === profiles.length,
-    '请检查 SSH 别名，最多保存 50 项'
+    '请检查连接名称，最多保存 50 项'
   )
+  requireValue(autoConnect === '' || profiles.includes(autoConnect), '请选择已保存的自动连接目标')
   requireValue(
     intervals.includes(interval) && typeof notifications === 'boolean' && typeof background === 'boolean'
   )
-  return { profiles, interval, notifications, background }
+  return { profiles, interval, notifications, background, autoConnect }
 }
 
 // Explicit projections. Do not persist identities, log entries, account results or credentials.
@@ -125,6 +126,7 @@ export function merge(a, b) {
 
 export class History {
   #db
+  #targets = new Map()
   #write
   #range
   #lastSweep = 0
@@ -141,15 +143,55 @@ export class History {
       'SELECT ts,data FROM points WHERE alias=? AND ts>? AND ts<=? ORDER BY ts LIMIT 1024'
     )
     try {
-      this.prefs = settings(JSON.parse(this.#db.prepare('SELECT v FROM settings WHERE k=1').get()?.v))
+      const saved = JSON.parse(this.#db.prepare('SELECT v FROM settings WHERE k=1').get()?.v)
+      const prefs = settings(saved)
+      this.#targets = new Map(
+        Object.entries(saved.targets ?? {}).filter(([name]) => prefs.profiles.includes(name))
+      )
+      this.prefs = { ...prefs, direct: [...this.#targets.keys()] }
     } catch {
-      this.prefs = { profiles: [], interval: 10, notifications: false, background: true }
+      this.prefs = {
+        profiles: [],
+        interval: 10,
+        notifications: false,
+        background: true,
+        autoConnect: '',
+        direct: [],
+      }
     }
   }
+  target(alias) {
+    return this.#targets.get(alias)
+  }
+  saveTarget(alias, target, edit, automatic) {
+    const { profiles, autoConnect } = this.prefs
+    requireValue(validAlias(alias), '连接名称须以字母或数字开头，可包含点、连字符和下划线，最多 63 位')
+    requireValue(typeof edit === 'boolean' && typeof automatic === 'boolean')
+    requireValue(
+      edit ? this.#targets.has(alias) : !profiles.includes(alias),
+      edit ? '连接已移除' : '连接名称已使用'
+    )
+    this.#store(
+      {
+        ...this.prefs,
+        profiles: edit ? profiles : [...profiles, alias],
+        autoConnect: automatic ? alias : autoConnect === alias ? '' : autoConnect,
+      },
+      new Map(this.#targets).set(alias, target)
+    )
+  }
   update(input) {
+    this.#store(input, this.#targets)
+  }
+  #store(input, targets) {
     const value = settings(input)
-    this.#db.prepare('INSERT OR REPLACE INTO settings VALUES(1,?)').run(JSON.stringify(value))
-    this.prefs = value
+    // Keep the connection details and default in one atomic write. General preferences
+    // never expose key paths and cannot add or replace SSH parameters.
+    const kept = new Map([...targets].filter(([name]) => value.profiles.includes(name)))
+    const saved = { ...value, targets: Object.fromEntries(kept) }
+    this.#db.prepare('INSERT OR REPLACE INTO settings VALUES(1,?)').run(JSON.stringify(saved))
+    this.#targets = kept
+    this.prefs = { ...value, direct: [...kept.keys()] }
   }
   record(alias, sample) {
     const row = clean(sample)

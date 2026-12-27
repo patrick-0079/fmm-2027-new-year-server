@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import type { Settings, Link, Row, Sample } from './model'
+import type { Settings, Link, Row, Sample, SshTarget } from './model'
 
-export { invoke, listen, pair, stream } from './transport'
+export { invoke, listen, stream } from './transport'
 export const pages = {
   home: '运行总览',
   network: '网络质量',
@@ -43,7 +43,8 @@ type Api = {
   idle: boolean
   paired: boolean
   settings: Settings
-  save: (next: Settings) => void
+  save: (next: Settings) => Promise<boolean>
+  saveConnection: (alias: string, target: SshTarget, edit: boolean, automatic: boolean) => Promise<void>
   refresh: () => void
   alerts: Row[]
   traffic: Row

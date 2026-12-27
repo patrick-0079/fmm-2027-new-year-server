@@ -1,7 +1,7 @@
 // These checks drive our own freshly built application. No credentials, SSH process or external site.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { fixture } from './fixture.mjs'
@@ -47,7 +47,8 @@ test(
   'all Web views, real pairing and confirmed actions against a synthetic SSH transport',
   { timeout: 180000 },
   async () => {
-    const server = await fixture()
+    let keyPath = ''
+    const server = await fixture('admin', async () => keyPath)
     const { origin, requests } = server
     const edge =
       process.env.FMM_TEST_BROWSER || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
@@ -148,7 +149,59 @@ test(
       await button('查看离线演示').waitFor()
       assert.deepEqual(errors, [])
       assert.equal(server.children.length, 0)
-      await page.getByLabel('本机授权文件').setInputFiles(server.entry)
+      await page.goto('about:blank')
+      await page.goto(server.launchUrl())
+      await button('选择密钥').waitFor()
+      assert.equal(await page.locator('input[type=file]').count(), 0)
+      assert.equal(new URL(page.url()).hash, '')
+      keyPath = join(server.folder, '合成 key')
+      writeFileSync(keyPath, 'synthetic placeholder')
+      await page.getByLabel('主机名或 IP').fill('host.invalid')
+      await page.getByLabel('SSH 端口').fill('2222')
+      await button('选择密钥').click()
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll('input')].some((i) => i.value.endsWith('合成 key'))
+      )
+      assert(await page.getByLabel('下次打开时自动连接').isChecked())
+      await screenshot('direct')
+      await page.setViewportSize({ width: 390, height: 844 })
+      assert(await page.locator('main .body').evaluate((e) => e.scrollWidth <= e.clientWidth + 2))
+      await screenshot('direct-mobile')
+      await page.setViewportSize({ width: 1380, height: 890 })
+      await button('保存并连接').click()
+      await button('只读模式').waitFor()
+      assert.deepEqual(server.children[0].target, { host: 'host.invalid', port: 2222, keyPath, user: '' })
+      await button('只读模式').click()
+      await button('管理已解锁').waitFor()
+      await page.reload()
+      await button('只读模式').waitFor()
+      assert.equal(server.children.length, 2)
+      assert(server.children[0].killed)
+      assert.deepEqual(server.children[1].target, server.children[0].target)
+      assert(
+        !(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).includes('合成 key')
+      )
+      await button('断开').click()
+      await button('编辑 server-1').click()
+      assert.equal(await page.getByLabel('SSH 私钥').inputValue(), '合成 key')
+      await page.getByLabel('SSH 私钥').focus()
+      assert.equal(await page.getByLabel('SSH 私钥').inputValue(), keyPath)
+      await page.getByLabel('SSH 端口').fill('2233')
+      await page.getByLabel('下次打开时自动连接').uncheck()
+      await button('仅保存').click()
+      await page.locator('dialog').waitFor({ state: 'hidden' })
+      await page.reload()
+      await button('编辑 server-1').waitFor()
+      assert.equal(server.children.length, 2)
+      await button('连接').click()
+      await button('只读模式').waitFor()
+      assert.equal(server.children.at(-1).target.port, 2233)
+      await button('断开').click()
+      await button('移除 server-1').click()
+      await button('确认移除').click()
+      await button('选择密钥').waitFor()
+      assert(existsSync(keyPath))
+      await page.getByText('使用已有 SSH 别名').click()
       await page.getByLabel('本地 SSH 别名').fill('demo-lab')
       await button('保存别名').click()
       await button('本机报表').click()
@@ -190,10 +243,20 @@ test(
       assert(await button('下线').isDisabled())
       await button('断开').click()
       await button('连接').waitFor()
-      assert.equal(server.children.length, 1)
-      assert(server.children[0].killed)
+      assert.equal(server.children.length, 4)
+      assert(server.children.every((child) => child.killed))
+      await page.getByLabel('下次自动连接').selectOption('demo-lab')
+      await page.getByText('SSH 别名 · 自动连接', { exact: true }).waitFor()
+      await page.reload()
+      await button('只读模式').waitFor()
+      assert.equal(server.children.length, 5)
+      assert.equal(server.children.at(-1).target, undefined)
+      await button('断开').click()
+      await page.getByLabel('下次自动连接').selectOption('')
+      await page.getByText('SSH 别名', { exact: true }).waitFor()
       await page.reload()
       await button('连接').waitFor()
+      assert.equal(server.children.length, 5)
       await button('停止本机 Web 服务').click()
       await button('确认停止本机服务').click()
       await page.getByText('本机 Web 服务已停止').waitFor()

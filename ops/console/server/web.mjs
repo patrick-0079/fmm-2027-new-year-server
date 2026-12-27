@@ -3,18 +3,11 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { join, resolve, relative, isAbsolute, sep } from 'node:path'
 import { homedir } from 'node:os'
-import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  renameSync,
-  unlinkSync,
-  realpathSync,
-} from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { History, PublicError, requireValue } from './history.mjs'
-import { Session } from './ssh.mjs'
+import { Session, directTarget } from './ssh.mjs'
 import { download } from './download.mjs'
+import { pickKeyFile } from './desktop.mjs'
 
 const base = fileURLToPath(new URL('..', import.meta.url))
 const policy =
@@ -106,6 +99,7 @@ export async function start({
   folder = defaultFolder,
   dist = join(base, 'dist'),
   launch,
+  pickKey = pickKeyFile,
 } = {}) {
   requireValue(Number.isInteger(port) && port >= 0 && port <= 65535, '端口无效')
   requireValue(
@@ -121,7 +115,9 @@ export async function start({
     owner = '',
     origin,
     activeDownload,
-    entry,
+    picker,
+    ticket = '',
+    expires = 0,
     heartbeat,
     pending = 0,
     closing,
@@ -140,6 +136,7 @@ export async function start({
     panel = null
     owner = ''
     activeDownload?.abort()
+    picker?.abort()
     session.disconnect()
     clearInterval(heartbeat)
     old?.end()
@@ -152,7 +149,22 @@ export async function start({
         requireValue(!session.alias || args.settings?.profiles?.includes(session.alias), '请先断开该服务器')
         db.update(args.settings)
         session.resubscribe()
-        return true
+        return db.prefs
+      case 'connection':
+        requireValue(!session.alias && db.target(args.alias), '请先断开并选择已保存的直连配置')
+        return db.target(args.alias)
+      case 'pick_key':
+        requireValue(!session.alias && !picker, '请先断开服务器或关闭已打开的文件选择窗口')
+        picker = new AbortController()
+        try {
+          return await pickKey(AbortSignal.any([picker.signal, signal]))
+        } finally {
+          picker = undefined
+        }
+      case 'save_connection':
+        requireValue(!session.alias, '请先断开当前服务器')
+        db.saveTarget(args.alias, directTarget(args.target), args.edit, args.automatic)
+        return db.prefs
       case 'connect':
         return session.connect(args.alias)
       case 'disconnect':
@@ -209,6 +221,8 @@ export async function start({
     if (req.method === 'GET') return asset(dist, url, res)
     const token = req.headers['x-fmm-session']
     const tab = req.headers['x-fmm-panel']
+    const opening = url === '/api/authorize'
+    const expected = opening ? ticket : key
     if (
       req.method !== 'POST' ||
       !/^\/api\/[a-z_]+$/.test(url) ||
@@ -216,11 +230,18 @@ export async function start({
       (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') ||
       typeof token !== 'string' ||
       !/^[-\w]{43}$/.test(token) ||
-      !timingSafeEqual(Buffer.from(token), Buffer.from(key)) ||
+      !expected ||
+      (opening && Date.now() >= expires) ||
+      !timingSafeEqual(Buffer.from(token), Buffer.from(expected)) ||
       typeof tab !== 'string' ||
       !/^[-\w]{16,64}$/.test(tab)
     )
-      return json(res, 403, { error: '请用本机授权入口重新打开面板' })
+      return json(res, 403, { error: '会话已过期，请在本机启动窗口按回车重新打开面板' })
+    if (opening) {
+      ticket = ''
+      await body(req)
+      return json(res, 200, { result: key })
+    }
     const args = await body(req)
     const op = url.slice(5)
     if (op === 'events') {
@@ -290,18 +311,6 @@ export async function start({
     })
     const bound = server.address().port
     origin = 'http://127.0.0.1:' + bound
-    entry = join(folder, bound === 47631 ? 'open.html' : 'open-' + bound + '.html')
-    // Local owner-only entry. The fragment is stripped in the page before loading any session.
-    const html =
-      '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">' +
-      '<meta http-equiv="refresh" content="0;url=' +
-      origin +
-      '/#access=' +
-      key +
-      '"><title>本机运维面板</title>'
-    const temp = entry + '.' + randomBytes(8).toString('hex')
-    writeFileSync(temp, html, { mode: 0o600, flag: 'wx' })
-    renameSync(temp, entry)
   } catch (e) {
     server.close()
     db.close()
@@ -314,12 +323,16 @@ export async function start({
     server.closeAllConnections()
     await done
     db.close()
-    try {
-      if (readFileSync(entry, 'utf8').includes(key)) unlinkSync(entry)
-    } catch {}
   }
   function close() {
     return (closing ??= stop())
   }
-  return { origin, entry, close }
+  // Only the local launcher has access to this function. A public GET never grants
+  // access, and the browser exchanges the short-lived fragment for a tab session.
+  function launchUrl() {
+    ticket = randomBytes(32).toString('base64url')
+    expires = Date.now() + 60000
+    return origin + '/#launch=' + ticket
+  }
+  return { origin, launchUrl, close, closed: new Promise((resolve) => server.once('close', resolve)) }
 }

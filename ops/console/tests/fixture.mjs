@@ -11,8 +11,9 @@ process.umask(0o077)
 export function fakeSsh(role = 'admin') {
   const requests = [],
     children = []
-  const launch = (alias) => {
+  const launch = (alias, target) => {
     const child = Object.assign(new EventEmitter(), {
+      target,
       stdin: new PassThrough(),
       stdout: new PassThrough(),
       killed: false,
@@ -58,10 +59,10 @@ export function fakeSsh(role = 'admin') {
   return { launch, requests, children }
 }
 
-export async function fixture(role) {
+export async function fixture(role, pickKey) {
   const folder = mkdtempSync(join(tmpdir(), 'fmm-web-test-'))
   const ssh = fakeSsh(role)
-  const app = await start({ port: 0, folder, launch: ssh.launch })
+  const app = await start({ port: 0, folder, launch: ssh.launch, pickKey })
   return {
     ...app,
     ...ssh,

@@ -4,13 +4,16 @@ SSH 固定命令 `fmm-ops --console`，实际路径由授权密钥绑定。换�
 
 ## 浏览器与本机服务
 
-本机 Web 服务只监听回环地址。浏览器仅从同源调用 `POST /api/<操作>`，请求体为 JSON 对象。校验 Host、Origin、会话授权标记和标签页标识。授权入口存放在应用目录之外，服务重启时更新。不要分享该文件、地址片段或含请求头的网络记录。详见[启动说明](console/README.md)。
+本机 Web 服务只监听回环地址。浏览器仅从同源调用 `POST /api/<操作>`，请求体为 JSON 对象。校验 Host、Origin、会话授权标记和标签页标识。不要分享启动链接、地址片段或含请求头的网络记录。详见[启动说明](console/README.md)。
 
+- `authorize` 将启动器生成的一次性标记兑换为本机会话。标记有效期 60 秒，网页加载时立即移除地址片段。会话仅供本标签页使用，本机服务重启后失效。
 - `events` 打开当前标签页独占的 NDJSON 流，最先发送本机设置。流关闭时结束 SSH 进程。这里的 events 和远端查询保护事件的同名命令属于不同通道。
-- `settings`、`save_settings` 管理本机别名和偏好。`connect`、`disconnect` 控制唯一 SSH 会话。`activity` 报告页面可见性与空闲状态，`unlock` 切换管理锁。
+- `settings`、`save_settings` 管理本机连接列表和偏好。`direct` 仅列直连名称，`autoConnect` 指定一个已存名称或空字符串。移除名称时同步移除对应直连信息。
+- `pick_key` 打开本机文件选择器并返回路径，取消返回空字符串。`connection` 按名称读取单个直连配置，`save_connection` 接收 `{alias,target:{host,port,user,keyPath},edit,automatic}`。这些操作仅在 SSH 断开时可用，不经 SSH 发送。
+- `connect`、`disconnect` 按已存名称控制唯一 SSH 会话。页面首次收到本机设置后可自动连接，默认只读。`activity` 报告页面可见性与空闲状态，`unlock` 切换管理锁。
 - `request` 只接收允许的操作名、参数与当前别名。写操作需解锁并确认。远端仍按系统身份独立核验权限。
 - `history` 从本机汇总库取样。服务器分钟历史通过 `request` 单独查询。`download_backup` 与 `cancel_download` 管理单个下载，原始文件不会作为 Web 静态资源提供。
-- `shutdown` 只在授权标签页断开 SSH 且无未结束请求时接受明确确认，关闭本机 Web 服务并使授权入口失效，不经 SSH 下发。
+- `shutdown` 只在授权标签页断开 SSH 且无未结束请求时接受明确确认，关闭本机 Web 服务并使会话失效，不经 SSH 下发。
 
 ## SSH 只读操作
 

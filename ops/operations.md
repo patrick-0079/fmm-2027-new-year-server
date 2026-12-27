@@ -48,7 +48,7 @@ restrict,command="/usr/local/libexec/fmm-ops --console" ssh-ed25519 <PUBLIC_KEY>
 | `admin` | 全部功能，包括清档、下载、离线恢复和已获主机批准的维护指令 |
 
 4. 复核 [fmm-ops.service.example](fmm-ops.service.example)，以 `fmm-ops.service` 安装。使用 `systemd-analyze verify` 验证，获授权后重新加载单元并启动。`RuntimeDirectory=fmm-ops` 权限 0711，通道文件 `console.sock` 为 0622，进程在读取任何请求前核对内核提供的身份。未知 UID 直接断开，面板传入的角色无效。`/var/lib/fmm-ops` 为私有状态目录，权限 0700。默认服务只允许 `AF_UNIX`。配置变更需要重启运维服务并让旧会话断开，移除用户时同时撤销密钥和 UID 映射，防止 UID 重用。
-5. 在本机 OpenSSH 配置中添加别名。先通过可信渠道核验主机公钥并写入 known_hosts。使用专用私钥或已解锁的本机代理。禁止把密码、私钥、真实地址和配置文件放入仓库。
+5. 先通过可信渠道核验主机公钥并写入 known_hosts。可以在面板填写主机与端口、选择专用私钥，或在本机 OpenSSH 配置中添加别名。需要时在高级设置中指定 SSH 用户或先解锁本机代理。禁止把密码、私钥、真实地址和配置文件放入仓库。别名示例如下。
 
 ```sshconfig
 Host garden-ops

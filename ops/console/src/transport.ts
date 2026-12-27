@@ -1,7 +1,7 @@
 // The secret is generated anew by the local service and never sent to a remote host.
 const tab = crypto.randomUUID()
 const tokenKey = 'ops.local.session'
-const fragment = location.hash.match(/^#access=([A-Za-z0-9_-]{43})$/)
+const fragment = location.hash.match(/^#launch=([A-Za-z0-9_-]{43})$/)
 if (location.hash) history.replaceState(null, '', location.pathname)
 let token = fragment?.[1] || sessionStorage.getItem(tokenKey) || ''
 const bus = new EventTarget()
@@ -17,7 +17,7 @@ function emit(event: string, data: unknown) {
 }
 
 async function call(name: string, args: unknown, signal?: AbortSignal) {
-  if (!token) throw Error('请先使用本机授权入口')
+  if (!token) throw Error('请从本机启动窗口打开面板')
   return fetch('/api/' + name, {
     method: 'POST',
     mode: 'same-origin',
@@ -41,20 +41,21 @@ export async function invoke<T = unknown>(name: string, args: unknown = {}): Pro
   return reply.result
 }
 
-export async function pair(file: File) {
-  if (file.size > 2048) throw Error('请选择本机服务生成的 open.html 授权文件')
-  const text = await file.text()
-  const match = text.match(/url=(http:\/\/127\.0\.0\.1:\d+)\/#access=([A-Za-z0-9_-]{43})"/)
-  if (!match || match[1] !== location.origin) throw Error('该文件不属于当前本机服务，请核对端口')
-  sessionStorage.setItem(tokenKey, match[2])
-  location.reload()
-}
-
 export function stream() {
   const controller = new AbortController()
   const { signal } = controller
   async function run() {
     if (!token) return
+    if (fragment) {
+      try {
+        token = await invoke<string>('authorize')
+      } catch {
+        token = ''
+        sessionStorage.removeItem(tokenKey)
+        emit('lost', '启动链接已失效，请在本机启动窗口按回车重新打开面板')
+        return
+      }
+    }
     let retries = 0
     while (!signal.aborted) {
       try {

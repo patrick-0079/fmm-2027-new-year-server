@@ -1,18 +1,100 @@
 import { spawn } from 'node:child_process'
-import { isAbsolute, join } from 'node:path'
-import { lstatSync } from 'node:fs'
+import { isIP } from 'node:net'
+import { isAbsolute, join, relative } from 'node:path'
+import { lstatSync, readFileSync } from 'node:fs'
 import { PublicError, requireValue, validAlias, intervals } from './history.mjs'
 import { allow, writes } from './permissions.mjs'
 
 const command = '/usr/local/libexec/fmm-ops --console'
-const failed = 'SSH 连接失败，请检查本机别名、密钥、主机指纹和远端运维服务'
+const failed = 'SSH 连接失败，请核对主机、端口、SSH 用户、密钥、已信任的主机指纹和远端运维服务'
 const uncertain = '连接中断或操作超时，结果未知。请先核对审计和实际状态，勿重复提交'
 const offline = 'SSH 未连接，未发送请求'
 
-export function sshArgs(alias, config) {
+export function directTarget(input) {
+  requireValue(isObject(input))
+  const { host, port, user = '', keyPath } = input
+  requireValue(
+    typeof host === 'string' && host.length <= 253 && !/[\s%]/.test(host),
+    '请输入主机名或 IP 地址'
+  )
+  const name =
+    host.startsWith('[') && host.endsWith(']') && isIP(host.slice(1, -1)) === 6 ? host.slice(1, -1) : host
+  requireValue(
+    isIP(name) ||
+      (/[a-z]/i.test(name) &&
+        name.split('.').every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part))),
+    '主机请填写域名、IPv4 或 IPv6 地址，端口和用户请单独填写'
+  )
+  requireValue(Number.isInteger(port) && port >= 1 && port <= 65535, 'SSH 端口须为 1 到 65535 的整数')
+  requireValue(
+    typeof user === 'string' && (user === '' || /^[a-z0-9_][a-z0-9._-]{0,63}$/i.test(user)),
+    '请检查 SSH 用户名'
+  )
+  requireValue(
+    typeof keyPath === 'string' &&
+      keyPath.length <= 2048 &&
+      isAbsolute(keyPath) &&
+      !/[\x00-\x1f\x7f%]|\$\{|-----BEGIN|^[\\/]{2}/i.test(keyPath) &&
+      (process.platform !== 'win32' || /^[a-z]:[\\/][^:"<>|?*]+$/i.test(keyPath)),
+    '请填写本机密钥文件的绝对路径，不要粘贴密钥内容'
+  )
+  let file
+  try {
+    file = lstatSync(keyPath, { throwIfNoEntry: false })
+  } catch {
+    // Avoid echoing a private path from a filesystem error.
+  }
+  requireValue(file?.isFile(), '密钥文件不可用，请检查路径、文件类型和访问权限')
+  return { host: name, port, user, keyPath }
+}
+
+// The optional launcher config can describe one dedicated operator. Only reuse
+// that username for the same host, port and key. Complex configs belong to alias mode.
+function configuredUser(config, target) {
+  if (!config || !isAbsolute(config) || !relative(config, target.keyPath)) return ''
+  try {
+    const file = lstatSync(config)
+    if (!file.isFile() || file.size > 32768) return ''
+    const fields = new Map()
+    for (const line of readFileSync(config, 'utf8').split(/\r?\n/)) {
+      const [, option, raw] = /^(\w+)\s+(.+)$/.exec(line.trim()) ?? []
+      if (!option) continue
+      const key = option.toLowerCase()
+      if (key === 'include' || key === 'match' || fields.has(key)) return ''
+      fields.set(key, raw.replace(/^"(.+)"$/, '$1'))
+    }
+    const key = fields.get('identityfile')
+    const user = fields.get('user')
+    if (
+      fields.has('host') &&
+      fields.get('hostname')?.toLowerCase() === target.host.toLowerCase() &&
+      Number(fields.get('port') ?? 22) === target.port &&
+      key &&
+      isAbsolute(key) &&
+      !relative(key, target.keyPath) &&
+      user &&
+      /^[a-z0-9_][a-z0-9._-]{0,63}$/i.test(user)
+    )
+      return user
+  } catch {
+    // A direct connection does not depend on the presence of an alias config.
+  }
+  return ''
+}
+
+export function sshArgs(alias, config, target) {
   requireValue(validAlias(alias), '无效 SSH 别名')
   const args = []
-  if (config !== undefined) {
+  let destination = alias
+  if (target !== undefined) {
+    const connection = directTarget(target)
+    const { host, port, keyPath } = connection
+    const user = connection.user || configuredUser(config, connection)
+    // Do not inherit a HostName override, additional identities or a proxy from an alias.
+    args.push('-F', 'none', '-oIdentitiesOnly=yes', '-p', String(port), '-i', keyPath)
+    if (user) args.push('-l', user)
+    destination = host
+  } else if (config !== undefined) {
     requireValue(
       isAbsolute(config) && lstatSync(config, { throwIfNoEntry: false })?.isFile(),
       '本机专用 SSH 配置不可用，请检查 FMM_OPS_SSH_CONFIG'
@@ -38,17 +120,17 @@ export function sshArgs(alias, config) {
     '-oPermitLocalCommand=no',
     '-oLogLevel=ERROR',
     '--',
-    alias,
+    destination,
     command,
   ]
 }
 
-function startSsh(alias) {
+function startSsh(alias, target) {
   const exe =
     process.platform === 'win32'
       ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')
       : '/usr/bin/ssh'
-  return spawn(exe, sshArgs(alias, process.env.FMM_OPS_SSH_CONFIG), {
+  return spawn(exe, sshArgs(alias, process.env.FMM_OPS_SSH_CONFIG, target), {
     windowsHide: true,
     shell: false,
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -154,7 +236,7 @@ export class Session {
     this.buffer = Buffer.alloc(0)
     let child
     try {
-      child = this.launch(alias)
+      child = this.launch(alias, this.db.target?.(alias))
       this.child = child
       const drop = () => this.drop(child)
       child.once('error', drop)

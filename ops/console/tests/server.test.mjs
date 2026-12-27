@@ -1,27 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID, createHash } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fixture, fakeSsh } from './fixture.mjs'
 import { History, settings, merge } from '../server/history.mjs'
-import { Session, sshArgs } from '../server/ssh.mjs'
+import { Session, sshArgs, directTarget } from '../server/ssh.mjs'
 import { download } from '../server/download.mjs'
 import { start } from '../server/web.mjs'
 
 const alias = 'example-lab'
 const prefs = { profiles: [alias], interval: 10, notifications: false, background: true }
 
-function client(app) {
-  const { origin, entry } = app
-  const key = readFileSync(entry, 'utf8').match(/#access=([-\w]{43})"/)?.[1]
-  assert(key)
+async function client(app) {
+  const { origin } = app
+  const ticket = new URL(app.launchUrl()).hash.slice('#launch='.length)
   const headers = {
     origin,
     'content-type': 'application/json',
-    'x-fmm-session': key,
+    'x-fmm-session': ticket,
     'x-fmm-panel': randomUUID(),
   }
   async function call(op, args = {}, extra = {}, signal) {
@@ -32,6 +31,11 @@ function client(app) {
       signal,
     })
   }
+  // The restart test reuses a port. Do not pool a socket from the previous process.
+  const auth = await call('authorize', {}, { connection: 'close' })
+  assert.equal(auth.status, 200)
+  assert.equal((await call('authorize', {}, { connection: 'close' })).status, 403)
+  headers['x-fmm-session'] = (await auth.json()).result
   return call
 }
 
@@ -39,13 +43,13 @@ test('loopback authorization, exclusive stream, blocked writes and cleanup', asy
   const app = await fixture()
   t.after(async () => {
     await app.close()
-    assert(!existsSync(app.entry))
   })
-  const call = client(app)
+  const call = await client(app)
   const root = await fetch(app.origin)
   assert.equal(root.status, 200)
   assert.match(root.headers.get('content-security-policy'), /frame-ancestors 'none'/)
-  assert.doesNotMatch(await root.text(), /#access=/)
+  assert.doesNotMatch(await root.text(), /#(?:access|launch)=/)
+  assert(!readdirSync(app.folder).some((file) => file.endsWith('.html')))
   for (const path of [
     'monitor.sqlite',
     'open.html',
@@ -80,7 +84,7 @@ test('loopback authorization, exclusive stream, blocked writes and cleanup', asy
   assert.match(stream.headers.get('content-type'), /ndjson/)
   const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader()
   assert.match((await reader.read()).value, /"event":"settings"/)
-  const other = client(app)
+  const other = await client(app)
   assert.equal((await other('events')).status, 409)
   assert.equal((await other('settings')).status, 409)
   assert.equal((await other('shutdown', { confirm: true })).status, 409)
@@ -125,11 +129,10 @@ test('fresh session, file isolation and untrusted argument rejection', async () 
   try {
     app = await start({ port: 0, folder })
     const port = +new URL(app.origin).port
-    const stale = client(app)
-    const old = app.entry
+    const stale = await client(app)
     await app.close()
     app = undefined
-    assert(!existsSync(old))
+    assert(!readdirSync(folder).some((file) => file.endsWith('.html')))
     app = await start({ port, folder })
     assert.equal((await stale('events')).status, 403)
   } finally {
@@ -155,6 +158,133 @@ test('fresh session, file isolation and untrusted argument rejection', async () 
     'PermitLocalCommand=no',
   ])
     assert(args.includes('-o' + option))
+})
+
+test('direct SSH uses literal arguments, local keys and strict host checks', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'ops-key-'))
+  t.after(() => rmSync(folder, { force: true, recursive: true }))
+  const keyPath = join(folder, '测试 key')
+  const config = join(folder, 'dedicated.config')
+  writeFileSync(keyPath, 'synthetic placeholder')
+  writeFileSync(
+    config,
+    [
+      'Host lab',
+      ' HostName host.invalid',
+      ' Port 2345',
+      ' User operator',
+      ' IdentityFile "' + keyPath + '"',
+    ].join('\n')
+  )
+  const target = { host: 'host.invalid', port: 2345, keyPath }
+  const args = sshArgs(alias, config, target)
+  assert.equal(args[args.indexOf('-F') + 1], 'none')
+  assert.equal(args[args.indexOf('-i') + 1], keyPath)
+  assert.equal(args[args.indexOf('-p') + 1], '2345')
+  assert.equal(args[args.indexOf('-l') + 1], 'operator')
+  assert(args.includes('-oIdentitiesOnly=yes') && args.includes('-oStrictHostKeyChecking=yes'))
+  assert.deepEqual(args.slice(-3), ['--', target.host, '/usr/local/libexec/fmm-ops --console'])
+  assert(!sshArgs(alias, config, { ...target, port: 22 }).includes('-l'))
+  assert(!sshArgs(alias, config, { ...target, host: '127.0.0.1' }).includes('-l'))
+  assert(!sshArgs(alias, config, { ...target, keyPath: config }).includes('-l'))
+  const ipv6 = sshArgs(alias, config, { ...target, host: '[2001:db8::12]', user: 'viewer' })
+  assert.equal(ipv6.at(-2), '2001:db8::12')
+  assert.equal(ipv6[ipv6.indexOf('-l') + 1], 'viewer')
+  for (const host of [
+    '',
+    '-V',
+    'host\nname',
+    'user@example.invalid',
+    'https://example.invalid',
+    'a b',
+    'h:22',
+    '1.2.3.456',
+  ])
+    assert.throws(() => directTarget({ ...target, host }))
+  for (const port of [0, -1, 65536, 1.2, '22', null]) assert.throws(() => directTarget({ ...target, port }))
+  for (const user of ['-o', 'x y', 'user@host', 'name\n'])
+    assert.throws(() => directTarget({ ...target, user }))
+  for (const path of [
+    'key',
+    '-----BEGIN PRIVATE KEY-----',
+    folder,
+    keyPath + '%h',
+    keyPath + '\0',
+    keyPath + '.gone',
+  ])
+    assert.throws(() => directTarget({ ...target, keyPath: path }))
+})
+
+test('saved targets survive restart, stay private and are removed with their default', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'ops-profiles-'))
+  const keyPath = join(folder, 'fake identity')
+  writeFileSync(keyPath, 'synthetic-file-contents')
+  const target = { host: 'server.invalid', port: 12345, keyPath, user: 'viewer' }
+  const save = { alias: 'server-1', target, edit: false, automatic: true }
+  const ssh = fakeSsh()
+  let picked = 0
+  const open = () =>
+    start({
+      folder,
+      port: 0,
+      launch: ssh.launch,
+      pickKey: async () => {
+        picked++
+        return keyPath
+      },
+    })
+  let app = await open()
+  t.after(async () => {
+    await app.close()
+    rmSync(folder, { recursive: true, force: true })
+  })
+  let call = await client(app)
+  assert.equal((await call('pick_key')).status, 409)
+  assert.equal((await call('save_connection', save)).status, 409)
+  assert.equal(picked, 0)
+  await call('events')
+  assert.equal((await (await call('pick_key')).json()).result, keyPath)
+  assert.equal(picked, 1)
+  assert.equal((await call('save_settings', { settings: prefs })).status, 200)
+  const response = await (
+    await call('save_connection', { ...save, target: { ...target, extra: 'not-persisted' } })
+  ).json()
+  assert.deepEqual(response.result, {
+    ...prefs,
+    profiles: [alias, save.alias],
+    direct: [save.alias],
+    autoConnect: save.alias,
+  })
+  assert.equal((await call('save_connection', save)).status, 400)
+  assert.equal((await call('save_connection', { ...save, alias, edit: true })).status, 400)
+  const changed = { ...response.result, interval: 60, targets: { [save.alias]: { host: 'other.invalid' } } }
+  assert.equal((await call('save_settings', { settings: changed })).status, 200)
+  await app.close()
+  app = await open()
+  assert.equal(ssh.children.length, 0)
+  call = await client(app)
+  const events = await call('events')
+  const first = (await events.body.pipeThrough(new TextDecoderStream()).getReader().read()).value
+  assert(!first.includes('keyPath') && !first.includes('server.invalid'))
+  assert.equal(JSON.parse(first).data.autoConnect, save.alias)
+  assert.deepEqual((await (await call('connection', { alias: save.alias })).json()).result, target)
+  assert.equal((await call('connect', { alias: save.alias })).status, 200)
+  assert.deepEqual(ssh.children[0].target, target)
+  assert.equal((await call('save_connection', { ...save, edit: true })).status, 400)
+  assert.equal((await call('save_settings', { settings: prefs })).status, 400)
+  assert.equal((await call('disconnect')).status, 200)
+  assert.equal((await call('save_settings', { settings: prefs })).status, 200)
+  assert.equal((await call('connection', { alias: save.alias })).status, 400)
+  assert(existsSync(keyPath))
+  await app.close()
+  const db = new History(folder)
+  try {
+    assert.equal(db.target(save.alias), undefined)
+    assert.equal(db.prefs.autoConnect, '')
+    assert.deepEqual(db.prefs.profiles, [alias])
+  } finally {
+    db.close()
+  }
 })
 
 test('role checks precede transmission even with a permissive synthetic peer', async () => {

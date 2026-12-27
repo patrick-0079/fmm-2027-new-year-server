@@ -147,15 +147,6 @@ code {
     monospace;
   overflow-wrap: anywhere;
 }
-.entryPath {
-  display: block;
-  padding: 9px 12px;
-  margin-top: -6px;
-  background: #f3f6fb;
-  color: #354964;
-  border-radius: 7px;
-  user-select: all;
-}
 code.secret {
   display: block;
   background: #f3f7fc;
@@ -869,9 +860,65 @@ dialog p {
 }
 .profile {
   padding-bottom: 15px;
+  flex-wrap: wrap;
 }
-.profile strong {
+.profileName {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 100px;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+.profileActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.profileActions button {
+  padding-inline: 9px;
+}
+.connectionForm {
+  display: grid;
+  gap: 15px;
+}
+.connectionHost,
+.connectionKey,
+.connectionNames {
+  display: grid;
+  gap: 12px;
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) 108px;
+}
+.connectionNames {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 8px;
+}
+.connectionForm summary,
+.prefs summary {
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+}
+.connectionForm details[open] summary,
+.prefs details[open] summary {
+  margin-bottom: 12px;
+}
+.autoTarget,
+.autoConnect {
+  align-items: center;
+  flex-direction: row;
+  cursor: pointer;
+}
+.autoTarget select {
+  flex: 1;
+  margin-left: 6px;
+  text-overflow: ellipsis;
+}
+.autoConnect input {
+  margin: 0 2px 0 0;
+  width: 16px;
+  height: 16px;
 }
 progress {
   accent-color: var(--accent);
@@ -1131,8 +1178,8 @@ progress {
   .profile {
     gap: 7px;
   }
-  .profile strong {
-    max-width: 100%;
+  .connectionNames {
+    grid-template-columns: minmax(0, 1fr);
   }
   .profile button {
     padding-inline: 8px;
