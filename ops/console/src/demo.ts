@@ -74,7 +74,7 @@ const matches = (rooms: number, active: number, players: number, bots: number, s
 export const overview: Row = {
   sample,
   role: 'admin',
-  version: '2.0.0 · 离线示例',
+  version: '2.1.0 · 离线示例',
   uptime: 96318,
   restarts: 0,
   capacity: 80,
@@ -206,7 +206,7 @@ export function query(op: string, a: Row = {}): Row {
     backups: [
       { name: 'garden-1798731680000-aaaaaaaa.sqlite', ts: end - 484000, size: 864256, verified: true },
     ],
-    versions: [{ name: '示例版本 2.0.0', current: true, verified: true }],
+    versions: [{ name: '示例版本 2.1.0', current: true, verified: true }],
   }
   if (!(op in data)) throw Error('离线示例不支持写入')
   return { items: data[op] }
