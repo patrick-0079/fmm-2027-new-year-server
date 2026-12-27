@@ -19,6 +19,12 @@ fn public_protocol_metadata_matches_the_binary() {
     );
     let digest = Sha256::digest(include_bytes!("../../protocol/fixtures/snow/rink.json"));
     assert_eq!(version["rinkSha256"], format!("{digest:x}"));
+    assert_eq!(version["rinkSha256"], rink_digest());
+    let rules = &messages["transport"]["compatibility"];
+    assert_eq!(rules["rejected"], 412);
+    assert_eq!(rules["headers"]["X-FMM-Protocol"], "protocol");
+    assert_eq!(rules["headers"]["X-FMM-Catalog"], "catalogSha256");
+    assert_eq!(rules["headers"]["X-FMM-Rink"], "rinkSha256");
 }
 
 fn bytes(fixture: &Value) -> Vec<u8> {

@@ -198,6 +198,10 @@ async fn read_api<T: serde::de::DeserializeOwned>(req: Request) -> Result<T, Fau
 impl IntoResponse for Fault {
     fn into_response(self) -> Response {
         let (status, error) = match self {
+            Self::Incompatible => (
+                StatusCode::PRECONDITION_FAILED,
+                "客户端与服务器版本不兼容，请更新客户端或更换服务器",
+            ),
             Self::Invalid => (StatusCode::BAD_REQUEST, "请求格式错误"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "登录无效，请重新登录"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "来源未获允许"),
@@ -229,6 +233,39 @@ fn token(headers: &HeaderMap) -> Result<&str, Fault> {
         .filter(|s| is_key(s))
         .ok_or(Fault::Unauthorized)
 }
+// Check every exchange before reading the body or touching an account,
+// challenge, recovery credential or one-time ticket. HEAD remains anonymous.
+fn compatible(headers: &HeaderMap) -> bool {
+    [
+        ("x-fmm-protocol", PROTOCOL),
+        ("x-fmm-catalog", wire::catalog_digest()),
+        ("x-fmm-rink", wire::rink_digest()),
+    ]
+    .into_iter()
+    .all(|(name, expected)| {
+        let mut values = headers.get_all(name).iter();
+        values.next().is_some_and(|v| v == expected) && values.next().is_none()
+    })
+}
+
+#[test]
+fn compatibility_requires_exactly_one_of_each_header() {
+    let mut headers = HeaderMap::new();
+    for (name, value) in [
+        ("x-fmm-protocol", PROTOCOL),
+        ("x-fmm-catalog", wire::catalog_digest()),
+        ("x-fmm-rink", wire::rink_digest()),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    assert!(compatible(&headers));
+    for name in headers.keys() {
+        let mut duplicate = headers.clone();
+        duplicate.append(name, headers[name].clone());
+        assert!(!compatible(&duplicate));
+    }
+}
+
 async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
     let endpoint = match req.uri().path() {
         "/api/login" => "login",
@@ -266,11 +303,18 @@ async fn guard(State(app): State<App>, req: Request, next: Next) -> Response {
             );
             h.insert(
                 ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static("Authorization, Content-Type"),
+                HeaderValue::from_static(
+                    "Authorization, Content-Type, X-FMM-Protocol, X-FMM-Catalog, X-FMM-Rink",
+                ),
             );
             h.insert(ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
             preflight
         }
+    } else if req.method() == Method::POST
+        && matches!(path, "/api/login" | "/api/ticket")
+        && !compatible(req.headers())
+    {
+        Fault::Incompatible.into_response()
     } else if app.concurrent(|hub| hub.store.uncertain() || hub.stopping) {
         Fault::Temporary.into_response()
     } else if path != "/api/login"
@@ -327,10 +371,11 @@ async fn probe() -> impl IntoResponse {
         [
             ("x-fmm-protocol", PROTOCOL),
             ("x-fmm-server-version", env!("CARGO_PKG_VERSION")),
-            ("x-fmm-catalog", crate::wire::catalog_digest()),
+            ("x-fmm-catalog", wire::catalog_digest()),
+            ("x-fmm-rink", wire::rink_digest()),
             (
                 "access-control-expose-headers",
-                "X-FMM-Protocol, X-FMM-Server-Version, X-FMM-Catalog",
+                "X-FMM-Protocol, X-FMM-Server-Version, X-FMM-Catalog, X-FMM-Rink",
             ),
         ],
     )

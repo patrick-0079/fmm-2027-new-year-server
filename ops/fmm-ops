@@ -158,7 +158,7 @@ def probe(cfg, local):
     require(url.path in ("", "/") and not url.query)
     origin = endpoint(cfg["origin"], local)
     require(origin.path in ("", "/") and not origin.query)
-    protocol = cfg.get("protocol", "fmm-v6")
+    protocol = cfg.get("protocol", "fmm-v7")
     try:
         with closing(connection(url)) as conn:
             conn.connect()

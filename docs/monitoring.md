@@ -79,7 +79,7 @@
 2. 由管理员在主机上的 `/etc/fmm/private/notifications.json` 单独保存收发配置，目录 0700、文件 0600。模板通过 systemd `LoadCredential` 提供临时只读文件。部分系统使用 ACL 授权，凭据在服务内显示为 root 所有的 0440。仅对 `/run/credentials` 下本单元的只读凭据挂载接受这一格式，普通配置和投递队列仍需私有权限。禁止将授权码放进命令行、游戏环境变量、前端或仓库。下面的占位配置无效，真实启用时才设置 `enabled`。仅发邮件，无需读取收件箱。
 3. 独立检查 [监控模板](../ops/fmm-watch.service.example)、[运维模板](../ops/fmm-ops.service.example) 和 [投递覆盖项](../ops/fmm-ops-mail.conf.example)。基础运维单元需要配置 UID 与角色映射，默认不投递。按[运维与发信迁移说明](../ops/operations.md)在授权主机上准备单元和可选覆盖项，用 `systemd-analyze verify` 检查。两个服务独立启动和重启，不依附游戏进程。日常通知目录为 `/var/lib/fmm/game-v4.sqlite.notices`，应急目录为 `/run/fmm-alerts`，均应为运行账号所有，权限 0700。`/run` 通常位于内存中，主机重启会清空它。
 4. 默认运行或不带 `--send` 的命令只查看待发摘要。实际发出还必须设置 `enabled=true`，且所在主机允许访问目的服务。优先使用验证证书的 SMTP 隐式 TLS，端口默认为 465。只配 Webhook 时使用 HTTPS 且不跟随重定向。若同时配置，程序选择 SMTP。
-5. 机外探测使用单独的配置文件和通知凭据。另配 `probe` 为游戏后端 HTTPS 源、`origin` 为获准的前端 HTTPS 源，`protocol` 为 `fmm-v6`。每 15 秒检查证书期限、`HEAD /api/login` 的 204 状态和协议头，不携带玩家凭证。机外脚本只有在显式启用后才会发请求。需要独立地为机外探测设置维护计划，游戏主机上的停服标记不会跨机器传播。
+5. 机外探测使用单独的配置文件和通知凭据。另配 `probe` 为游戏后端 HTTPS 源、`origin` 为获准的前端 HTTPS 源，`protocol` 为 `fmm-v7`。每 15 秒检查证书期限、`HEAD /api/login` 的 204 状态和协议头，不携带玩家凭证。机外脚本只有在显式启用后才会发请求。需要独立地为机外探测设置维护计划，游戏主机上的停服标记不会跨机器传播。
 
 ```json
 {

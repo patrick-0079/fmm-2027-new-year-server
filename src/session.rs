@@ -85,6 +85,7 @@ pub enum Login {
     Resume { resume: String },
 }
 pub enum Fault {
+    Incompatible,
     Temporary,
     Invalid,
     Limited,

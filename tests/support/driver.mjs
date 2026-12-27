@@ -9,7 +9,7 @@ import { Decoder, command, move } from './wire.mjs'
 export function driver(backend, origin) {
   async function call(
     path,
-    { token, body, method = body ? 'POST' : 'GET', from = origin, headers = {} } = {}
+    { token, body, method = body ? 'POST' : 'GET', from = origin, headers = {}, identify = true } = {}
   ) {
     return fetch(backend + path, {
       method,
@@ -17,6 +17,13 @@ export function driver(backend, origin) {
       headers: {
         Origin: from,
         'Content-Type': media,
+        ...(identify && method === 'POST' && (path === '/api/login' || path === '/api/ticket')
+          ? {
+              'X-FMM-Protocol': version.protocol,
+              'X-FMM-Catalog': version.catalogSha256,
+              'X-FMM-Rink': version.rinkSha256,
+            }
+          : {}),
         ...(token ? { Authorization: 'Bearer ' + token } : {}),
         ...headers,
       },

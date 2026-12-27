@@ -1,4 +1,4 @@
-//! WSS subprotocol fmm-v6. All application frames end in CRC32/IEEE, LE.
+//! WSS subprotocol fmm-v7. All application frames end in CRC32/IEEE, LE.
 //! Pose samples have their own fixed layout. Controls are bounded MessagePack.
 use crate::{
     art::{Art, Versions},
@@ -14,7 +14,7 @@ use serde_json::Value;
 pub use short::{list_unchanged, pong};
 use std::{f64::consts::PI, io::Cursor};
 pub const MAX_INPUT: usize = 24 * 1024;
-pub const PROTOCOL: &str = "fmm-v6";
+pub const PROTOCOL: &str = "fmm-v7";
 
 pub fn catalog_digest() -> &'static str {
     use sha2::{Digest, Sha256};
@@ -22,6 +22,17 @@ pub fn catalog_digest() -> &'static str {
         format!(
             "{:x}",
             Sha256::digest(include_bytes!("../protocol/catalog.json"))
+        )
+    });
+    DIGEST.as_str()
+}
+
+pub fn rink_digest() -> &'static str {
+    use sha2::{Digest, Sha256};
+    static DIGEST: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "{:x}",
+            Sha256::digest(include_bytes!("../protocol/fixtures/snow/rink.json"))
         )
     });
     DIGEST.as_str()

@@ -1,10 +1,14 @@
-# 联机协议 fmm-v6
+# 联机协议 fmm-v7
 
 入口代码见 [http.rs](../src/http.rs)、[session.rs](../src/session.rs)、[wire.rs](../src/wire.rs)、[wire.ts](https://github.com/patrick-0079/fmm-2027-new-year-client/blob/multiplayer-base/client/src/protocol/wire.ts) 和 [room.ts](https://github.com/patrick-0079/fmm-2027-new-year-client/blob/multiplayer-base/client/src/session/room.ts)。服务只返回接口数据及协议状态。前端从自身源加载，直接访问游戏 HTTPS 和 WSS。
 
 ## 版本与固定样本
 
-[版本文件](../protocol/version.json) 与[消息清单](../protocol/messages.json)由服务端维护。登录前用 HEAD 检查 X-FMM-Protocol，并核对新服务器提供的 X-FMM-Catalog 与 X-FMM-Server-Version。客户端与服务端包版本可不同。若协议标识或已声明的目录摘要不符，中止登录并提示升级。旧版 v5 与 v6 不可混用。握手仍独立验证协议与票据。
+[版本文件](../protocol/version.json) 与[消息清单](../protocol/messages.json)由服务端维护。客户端先用匿名 HEAD 核对 `X-FMM-Protocol`、`X-FMM-Catalog` 和 `X-FMM-Rink`，分别对应协议、游戏目录及雪场几何摘要。三项均须存在且完全匹配。程序包版本可独立升级，`X-FMM-Server-Version` 仅供显示。
+
+两轮登录、会话恢复及取票的每个 POST 都必须发送上述三个请求头。服务端在读取正文和访问账号前校验，每项只允许一个值。缺失、重复或不一致均返回 412，不创建挑战，不消耗已有凭证，也不签发会话或票据。客户端停止重连并提示升级或改选服务器。仍允许持有效会话退出。请求头用于兼容性判断，身份验证仍由 OPAQUE、会话和一次性票据负责。
+
+旧版 v6 客户端不能提供兼容性声明。升级到 v7 时应同步安排网页、原生客户端、服务端和探测配置，反向代理应透传上述请求头和响应头。回退时也需同步恢复。
 
 跨仓库校验涵盖[登录帧、移动与四款小游戏](../protocol/fixtures/)和服务端压缩器的合成向量。目录或物品顺序变化时需要在两端重新验证。
 
@@ -29,13 +33,13 @@
 
 | 请求 | 约束及结果 |
 | --- | --- |
-| `HEAD /api/login` | 允许的来源可探活，204 和 `X-FMM-Protocol: fmm-v6`。不返回账号和在线数据 |
+| `HEAD /api/login` | 允许的来源可探活，204 和 `X-FMM-Protocol: fmm-v7`。不返回账号和在线数据 |
 | `OPTIONS` | 仅为声明的 HTTP 接口做跨域预检，不提供游戏数据 |
 | `POST /api/login` | 唯一公开业务接口，二进制请求体最多 2 KiB。两次 OPAQUE 交换，挑战单次有效、绑定来源 IP、30 秒过期。成功签发 12 小时内存会话，同时撤销同账号旧会话 |
 | `GET /api/me` | 本人信息，校验会话 |
 | `POST /api/ticket` | 本人一次性 WebSocket 票据，10 秒过期。已满员返回 409 |
 | `POST /api/logout` | 撤销本次登录、未用票据和对应的连接 |
-| `GET /ws` | 升级时按顺序提供 `fmm-v6` 和 `ticket.<票据>` 两个子协议值，只协商前者。入场前复核会话 |
+| `GET /ws` | 升级时按顺序提供 `fmm-v7` 和 `ticket.<票据>` 两个子协议值，只协商前者。入场前复核会话 |
 
 有业务正文的 HTTPS 请求和响应都用 `application/octet-stream`，格式为 `0x60`、一个 MessagePack 对象和小端 CRC32。取票与退出发送空对象。拒绝 JSON、尾随数据和未知字段。认证消息不压缩。HTTP 状态行、头部、预检、探活和 WebSocket 握手仍用浏览器标准协议。
 

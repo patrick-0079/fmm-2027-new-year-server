@@ -20,6 +20,8 @@ import { apiFrame, apiValue, media, seal } from './support/binary.mjs'
 import { driver } from './support/driver.mjs'
 import { command, move, crc32 } from './support/wire.mjs'
 import { PictureCache } from './support/art.mjs'
+import rejections from '../protocol/fixtures/login/compatibility.json' with { type: 'json' }
+import messages from '../protocol/messages.json' with { type: 'json' }
 const bin = resolve(process.argv[2] || 'target/release/fmm-game')
 const temp = mkdtempSync(join(tmpdir(), 'fmm-session-'))
 const listener = createServer().listen(0, '127.0.0.1')
@@ -103,6 +105,33 @@ try {
   assert.equal(probe.headers.get('x-fmm-protocol'), protocol.protocol)
   assert.match(probe.headers.get('x-fmm-server-version'), /^\d+\.\d+\.\d+/)
   assert.equal(probe.headers.get('x-fmm-catalog'), protocol.catalogSha256)
+  assert.equal(probe.headers.get('x-fmm-rink'), protocol.rinkSha256)
+  const rules = messages.transport.compatibility
+  const identity = {}
+  for (const [key, field] of Object.entries(rules.headers)) {
+    assert.equal(probe.headers.get(key), protocol[field])
+    assert.ok(probe.headers.get('access-control-expose-headers').includes(key))
+    identity[key] = protocol[field]
+  }
+  const preflight = await call('/api/login', {
+    method: 'OPTIONS',
+    headers: { 'Access-Control-Request-Method': 'POST' },
+  })
+  assert.equal(preflight.status, 204)
+  for (const key of Object.keys(identity)) assert.ok(preflight.headers.get('access-control-allow-headers').includes(key))
+  async function rejectVersions(path, body, session) {
+    for (const test of rejections) {
+      const headers = test.omitAll ? {} : { ...identity }
+      if (test.value) headers[test.header] = test.value
+      else delete headers[test.header]
+      const response = await call(path, { body, token: session, identify: false, headers })
+      assert.equal(response.status, rules.rejected, test.name)
+      const result = await apiValue(response)
+      assert.match(result.error, /不兼容/)
+      for (const key of ['token', 'resume', 'challenge', 'ticket']) assert.ok(!(key in result))
+    }
+  }
+  await rejectVersions('/api/login', {})
   assert.equal(await probe.text(), '')
   add('test_extra', '阿星')
   assert.throws(() => add('test_extra', '重名'))
@@ -138,7 +167,13 @@ try {
   )
   await assert.rejects(login('test_guest', password + 'x'))
   const proof = await challenge('test_guest', password)
-  const { token } = await post('login', proof)
+  // An incompatible proof must not consume the challenge or evict a player.
+  await rejectVersions('/api/login', proof)
+  const { token, resume } = await post('login', proof)
+  assert.ok(resume)
+  await rejectVersions('/api/login', { resume })
+  await rejectVersions('/api/ticket', {}, token)
+  console.log('OK strict protocol, catalog and rink on login, proof, recovery and ticket')
   assert.equal((await call('/api/login', { body: proof })).status, 401)
   for (const path of ['/', '/index.html', '/login', '/main.js', '/app.css', '/api/register']) {
     assert.equal((await call(path, { token })).status, 404)
