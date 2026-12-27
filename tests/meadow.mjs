@@ -1,5 +1,37 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
+import benches from '../protocol/fixtures/world/meadow-benches.json' with { type: 'json' }
+
+// Check both ends of each bench, including the event a nearby player receives.
+async function landmarkSeats(a, b) {
+  const sit = (key) => ({ type: 'sit', key })
+  assert((await a.go(sit(benches[0].key))).error, 'a town player cannot reserve a meadow seat')
+  for (const player of [a, b]) {
+    player.pose({ x: 7, y: 0, z: 11, yaw: 0, grounded: true, crouching: false }, true)
+    assert((await player.wait((m) => m.type === 'zone')).meadow)
+  }
+  assert((await a.go(sit(benches[0].key))).error, 'out of reach from camp')
+  const relay = async (who, peer, action) => {
+    const receipt = await who.go(action)
+    assert.equal(receipt.error, undefined, action.key)
+    assert.deepEqual(receipt.event, action)
+    const seen = await peer.wait(
+      (m) => m.type === 'event' && m.id === who.welcome.id && m.at === receipt.at && m.event.type === action.type
+    )
+    assert.deepEqual(seen.event, action)
+  }
+  for (let i = 0; i < benches.length; i += 2) {
+    const [{ key: left, ...first }, { key: right, ...second }] = benches.slice(i, i + 2)
+    a.pose({ ...first, grounded: true, crouching: false }, true)
+    b.pose({ ...second, grounded: true, crouching: false }, true)
+    await delay(120)
+    await relay(a, b, sit(left))
+    assert.equal((await b.go(sit(left))).error, '这个位置已有人坐了')
+    await relay(b, a, sit(right))
+    await relay(a, b, { type: 'rise' })
+    await relay(b, a, { type: 'rise' })
+  }
+}
 
 // Run only against the isolated, restored test database from session.mjs.
 export async function meadowChecks({ login, connect }, password) {
@@ -144,6 +176,7 @@ export async function meadowChecks({ login, connect }, password) {
   const received = await a.wait((m) => m.type === 'event' && m.event.flight?.item === 'snowball')
   assert.equal(received.at, yardShot.at)
   assert.deepEqual(received.event, yardShot.event)
+  await landmarkSeats(a, b)
   await a.close()
   await b.close()
   console.log(

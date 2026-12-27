@@ -117,6 +117,38 @@ fn impact(target: &str) -> Command {
 }
 
 #[test]
+fn meadow_benches_require_the_correct_map_and_a_nearby_pose() {
+    #[derive(Deserialize)]
+    struct Sample {
+        key: String,
+        yaw: f64,
+        #[serde(flatten)]
+        pos: Point,
+    }
+    let samples: Vec<Sample> = serde_json::from_str(include_str!(
+        "../../protocol/fixtures/world/meadow-benches.json"
+    ))
+    .unwrap();
+    assert_eq!(samples.len(), 6);
+    let mut world = World::default();
+    for Sample { key, yaw, pos } in samples {
+        assert!(pos.valid_in(true) && yaw.is_finite());
+        let mut player = actor(1, pos);
+        player.pose.as_mut().unwrap().yaw = yaw;
+        let mut sit = Command::Sit { key: key.clone() };
+        assert!(player.act(&mut world, &mut sit, 1).is_err());
+        player.meadow = true;
+        player.pose.as_mut().unwrap().pos = Point::default();
+        assert!(player.act(&mut world, &mut sit, 2).is_err());
+        player.pose.as_mut().unwrap().pos = pos;
+        player.act(&mut world, &mut sit, 3).unwrap();
+        assert_eq!(player.public()["seat"], key);
+        player.act(&mut world, &mut Command::Rise, 4).unwrap();
+        assert!(player.seat.is_none());
+    }
+}
+
+#[test]
 fn every_ride_key_is_bookable_only_near_its_own_platform() {
     let mut world = World::default();
     let mut player = actor(11, Point::default());
